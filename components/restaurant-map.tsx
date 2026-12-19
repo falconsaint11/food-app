@@ -19,6 +19,8 @@ export type MapRestaurant = {
   // Shown after the rating on the card ("12 reviews", "Your rating").
   meta: string;
   photoPath: string | null;
+  // Shown instead of the name's first letter when there's no photo.
+  icon?: string;
 };
 
 type Props = {
@@ -133,7 +135,7 @@ export function RestaurantMap({ restaurants, userLocation }: Props) {
               />
             ) : (
               <Text style={styles.cardInitial}>
-                {selected.name.charAt(0).toUpperCase()}
+                {selected.icon ?? selected.name.charAt(0).toUpperCase()}
               </Text>
             )}
           </View>

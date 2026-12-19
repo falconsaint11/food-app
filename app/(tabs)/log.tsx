@@ -1619,6 +1619,7 @@ export default function LogScreen() {
 
             <TextInput
               style={styles.input}
+              autoCorrect={false}
               placeholder="Search restaurants"
               placeholderTextColor={Palette.textMuted}
               value={restaurantName}
@@ -1960,6 +1961,7 @@ export default function LogScreen() {
               <>
                 <TextInput
                   style={styles.input}
+                  autoCorrect={false}
                   placeholder="Search your mutual followers..."
                   placeholderTextColor={Palette.textMuted}
                   value={friendSearch}

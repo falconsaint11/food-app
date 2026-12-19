@@ -77,7 +77,8 @@ type DishSummary = {
   category: string | null;
   // When the first row was added; menu imports add dishes in menu order.
   addedAt: number;
-  // Public tags this page cares about (drinks and availability).
+  // Public tags: drinks and availability sort the menu, food tags pick the
+  // emoji.
   tags: string[];
   // The current user has reviewed it at any location.
   tried: boolean;
@@ -156,12 +157,12 @@ function getPhotoUrl(path: string) {
     .publicUrl;
 }
 
-// Public drink and availability tags for each dish, keyed by name_key so
-// every location of a dish shares them (like dish_public_tags() in SQL).
+// Public tags for each dish, keyed by name_key so every location of a dish
+// shares them (like dish_public_tags() in SQL). Drink and availability tags
+// sort the menu; food tags pick each dish's emoji.
 async function fetchTagsByNameKey(
   dishes: { id: string; name_key: string }[]
 ) {
-  const tags = [...DRINK_TAGS, ...Object.keys(AVAILABILITY_LABELS)];
   const dishIds = dishes.map((dish) => dish.id);
   const keyById = new Map(dishes.map((dish) => [dish.id, dish.name_key]));
   const byKey = new Map<string, Set<string>>();
@@ -174,13 +175,11 @@ async function fetchTagsByNameKey(
     supabase
       .from('dish_menu_tags')
       .select('dish_id, tag')
-      .in('dish_id', dishIds)
-      .in('tag', tags),
+      .in('dish_id', dishIds),
     supabase
       .from('dish_tag_votes')
       .select('dish_id, tag, user_id')
-      .in('dish_id', dishIds)
-      .in('tag', tags),
+      .in('dish_id', dishIds),
   ]);
 
   function add(key: string, tag: string) {

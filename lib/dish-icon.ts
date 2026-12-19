@@ -8,7 +8,7 @@
 const BY_NAME: [RegExp, string][] = [
   [/coffee (crumb )?cake|banana bread|cake pop/, '🧁'],
   [/milkshake|\bshakes?\b|frosted|freeze|frappe|blizzard|float/, '🥤'],
-  [/smoothie|boba|lemonade|soda|\bcoke\b|cola|dr pepper|sprite|refresher|rebel|myst|\bfizz\b|h2o|slush|juice|punch|sunjoy/, '🥤'],
+  [/smoothie|boba|lemonade|soda|\bcoke\b|cola|dr pepper|sprite|refresher|rebel|\bmyst\b|\bfizz\b|h2o|slush|juice|punch|sunjoy/, '🥤'],
   [/latte|mocha|espresso|coffee|cold brew|americano|cappuccino|macchiato|breve|chai|cocoa/, '☕'],
   [/\btea\b|matcha/, '🍵'],
   [/beer|\bipa\b|lager|\bale\b|stout/, '🍺'],
@@ -42,48 +42,45 @@ const BY_NAME: [RegExp, string][] = [
   [/water/, '💧'],
 ];
 
-const BY_TAG: [string, string][] = [
-  ['coffee-tea', '☕'],
-  ['alcoholic-drink', '🍸'],
-  ['drink', '🥤'],
-  ['dessert', '🧁'],
-  ['pizza', '🍕'],
-  ['burger', '🍔'],
-  ['mexican', '🌮'],
-  ['sushi', '🍣'],
-  ['noodles', '🍜'],
-  ['pasta', '🍝'],
-  ['sandwich', '🥪'],
-  ['salad', '🥗'],
-  ['soup', '🍲'],
-  ['wings', '🍗'],
-  ['chicken', '🍗'],
-  ['steak', '🥩'],
-  ['bbq', '🥩'],
-  ['seafood', '🍤'],
-  ['breakfast', '🍳'],
-  ['side', '🍟'],
-  ['appetizer', '🥟'],
+// Each food tag's emoji first, then the name-based emoji that also fit it
+// ("Milkshake" tagged dessert keeps 🥤; "Basil Chicken Ricotta" tagged pizza
+// becomes 🍕). Most specific tags first.
+const BY_TAG: [string, string[]][] = [
+  ['pizza', ['🍕']],
+  ['burger', ['🍔']],
+  ['sushi', ['🍣']],
+  ['noodles', ['🍜']],
+  ['pasta', ['🍝']],
+  ['wings', ['🍗']],
+  ['salad', ['🥗']],
+  ['soup', ['🍲']],
+  ['sandwich', ['🥪', '🌭', '🌯']],
+  ['coffee-tea', ['☕', '🍵']],
+  ['alcoholic-drink', ['🍸', '🍺', '🍷']],
+  ['mexican', ['🌮', '🌯', '🍚', '🥣', '🥩', '🍗', '🍤']],
+  ['steak', ['🥩']],
+  ['bbq', ['🥩', '🍗', '🥪', '🌭']],
+  ['seafood', ['🍤', '🍣']],
+  ['dessert', ['🧁', '🍦', '🍩', '🍪', '🥐', '🥤', '🥞']],
+  ['drink', ['🥤', '☕', '🍵', '💧', '🍺', '🍷', '🍸']],
+  ['breakfast', ['🍳', '🥞', '🥐', '🥖', '🥪', '🌯', '🍩', '🧁', '☕']],
+  ['chicken', ['🍗', '🥪', '🌯', '🥗', '🌮', '🍚']],
+  ['side', ['🍟', '🥗', '🥖', '🥣', '🍚', '🍲']],
+  ['appetizer', ['🥟', '🍟', '🍗', '🥖', '🥣', '🌮', '🍤']],
 ];
 
-// Tags that say what a dish is better than its name can ("Basil Chicken
-// Ricotta" is a pizza).
-const DEFINING_TAGS = ['pizza', 'burger', 'sushi', 'noodles', 'pasta'];
-
+// Emoji from the name, unless the dish's tags say it's something else: then
+// the first matching tag's emoji wins.
 export function dishIcon(name: string, tags: readonly string[] = []) {
   const lower = name.toLowerCase();
+  const fromName = BY_NAME.find(([pattern]) => pattern.test(lower))?.[1];
+  const tagged = BY_TAG.filter(([tag]) => tags.includes(tag));
 
-  for (const [tag, icon] of BY_TAG) {
-    if (DEFINING_TAGS.includes(tag) && tags.includes(tag)) return icon;
+  if (tagged.length === 0) return fromName ?? '🍽️';
+
+  if (fromName && tagged.some(([, icons]) => icons.includes(fromName))) {
+    return fromName;
   }
 
-  for (const [pattern, icon] of BY_NAME) {
-    if (pattern.test(lower)) return icon;
-  }
-
-  for (const [tag, icon] of BY_TAG) {
-    if (tags.includes(tag)) return icon;
-  }
-
-  return '🍽️';
+  return tagged[0][1][0];
 }

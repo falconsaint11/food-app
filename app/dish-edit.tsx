@@ -19,6 +19,8 @@ import { supabase } from '@/lib/supabase';
 import { fetchDishPublicTags, fetchTags, Tag } from '@/lib/tags';
 
 type MenuDish = {
+  // A row of this dish, at this location when there is one.
+  id: string;
   name: string;
   nameKey: string;
 };
@@ -52,6 +54,8 @@ export default function DishEditScreen() {
   const [allTags, setAllTags] = useState<Tag[]>([]);
   const [tagSlugs, setTagSlugs] = useState<string[]>([]);
   const [savingTag, setSavingTag] = useState<string | null>(null);
+  const [originalName, setOriginalName] = useState('');
+  const [working, setWorking] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -78,6 +82,7 @@ export default function DishEditScreen() {
 
       setNameKey(dish.name_key);
       setName(dish.name);
+      setOriginalName(dish.name);
       setPrice(dish.price === null ? '' : String(dish.price));
       setDescription(dish.description ?? '');
       setOptions(dish.options ?? []);
@@ -95,7 +100,7 @@ export default function DishEditScreen() {
 
         const { data: menuData } = await supabase
           .from('dishes')
-          .select('id, name, name_key, variant_of, variant_label')
+          .select('id, restaurant_id, name, name_key, variant_of, variant_label')
           .in('restaurant_id', locationIds)
           .is('discontinued_at', null);
 
@@ -115,7 +120,17 @@ export default function DishEditScreen() {
         const byKey = new Map<string, MenuDish>();
         for (const row of menuData ?? []) {
           if (row.name_key === dish.name_key || row.variant_of) continue;
-          byKey.set(row.name_key, { name: row.name, nameKey: row.name_key });
+          if (
+            byKey.has(row.name_key) &&
+            row.restaurant_id !== restaurant.id
+          ) {
+            continue;
+          }
+          byKey.set(row.name_key, {
+            id: row.id,
+            name: row.name,
+            nameKey: row.name_key,
+          });
         }
 
         setMenu(
@@ -126,6 +141,7 @@ export default function DishEditScreen() {
         for (const row of menuData ?? []) {
           if (row.variant_of !== dish.name_key) continue;
           typesByKey.set(row.name_key, {
+            id: row.id,
             name: row.variant_label ?? row.name,
             nameKey: row.name_key,
           });
@@ -151,6 +167,75 @@ export default function DishEditScreen() {
         )
         .slice(0, 6)
     : [];
+
+  // While an admin renames the dish, other menu dishes matching the new name.
+  // Picking one merges this dish into it (a dish made by mistake, like
+  // "Back" from autocorrect, joins the real one).
+  const typedName = name.trim().toLowerCase();
+  const nameMatches =
+    isAdmin && typedName.length >= 2 && name.trim() !== originalName.trim()
+      ? menu
+          .filter((dish) => dish.name.toLowerCase().includes(typedName))
+          .slice(0, 5)
+      : [];
+
+  function mergeInto(dish: MenuDish) {
+    Alert.alert(
+      `Merge into ${dish.name}?`,
+      `${originalName} is removed from the menu at every location. Its reviews, rankings, lists and tags move to ${dish.name}. This can't be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Merge',
+          style: 'destructive',
+          onPress: async () => {
+            setWorking(true);
+            const { error } = await supabase.rpc('admin_merge_dish', {
+              p_from: id,
+              p_into: dish.id,
+            });
+            setWorking(false);
+
+            if (error) {
+              Alert.alert('Error', error.message);
+              return;
+            }
+
+            // This dish's page no longer exists, so go past it.
+            router.dismiss(2);
+          },
+        },
+      ],
+    );
+  }
+
+  function deleteDish() {
+    Alert.alert(
+      `Delete ${originalName}?`,
+      'It is removed from the menu at every location, along with every review of it (and their likes, comments and photos), rankings, lists and tags. This can\'t be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setWorking(true);
+            const { error } = await supabase.rpc('admin_delete_dish', {
+              p_dish_id: id,
+            });
+            setWorking(false);
+
+            if (error) {
+              Alert.alert('Error', error.message);
+              return;
+            }
+
+            router.dismiss(2);
+          },
+        },
+      ],
+    );
+  }
 
   function chooseParent(dish: MenuDish) {
     setVariantOf(dish.nameKey);
@@ -208,7 +293,10 @@ export default function DishEditScreen() {
     }
 
     setTypes((current) =>
-      [...current, { name: label, nameKey: data.name_key as string }].sort(
+      [
+        ...current,
+        { id: '', name: label, nameKey: data.name_key as string },
+      ].sort(
         (a, b) => a.name.localeCompare(b.name),
       ),
     );
@@ -297,8 +385,26 @@ export default function DishEditScreen() {
           style={styles.input}
           value={name}
           onChangeText={setName}
+          autoCorrect={false}
           maxLength={120}
         />
+        {nameMatches.length > 0 ? (
+          <>
+            <Text style={styles.hint}>
+              Already on the menu. Tap one to merge this dish into it.
+            </Text>
+            {nameMatches.map((dish) => (
+              <TouchableOpacity
+                key={dish.nameKey}
+                style={styles.match}
+                onPress={() => mergeInto(dish)}
+                disabled={working}
+              >
+                <Text style={styles.optionText}>{dish.name}</Text>
+              </TouchableOpacity>
+            ))}
+          </>
+        ) : null}
 
         <Text style={styles.label}>Price at this location</Text>
         <TextInput
@@ -370,6 +476,7 @@ export default function DishEditScreen() {
                 value={typeDraft}
                 onChangeText={setTypeDraft}
                 onSubmitEditing={addType}
+                autoCorrect={false}
                 placeholder="Like Pistachio or Steak"
                 placeholderTextColor={Palette.textMuted}
                 maxLength={40}
@@ -409,6 +516,7 @@ export default function DishEditScreen() {
               style={styles.input}
               value={variantLabel}
               onChangeText={setVariantLabel}
+              autoCorrect={false}
               placeholder="Shown under it, like Pistachio"
               placeholderTextColor={Palette.textMuted}
               maxLength={40}
@@ -420,6 +528,7 @@ export default function DishEditScreen() {
               style={styles.input}
               value={parentSearch}
               onChangeText={setParentSearch}
+              autoCorrect={false}
               placeholder="Search the menu"
               placeholderTextColor={Palette.textMuted}
             />
@@ -478,6 +587,18 @@ export default function DishEditScreen() {
               trackColor={{ true: Palette.accent }}
             />
           </View>
+        ) : null}
+
+        {isAdmin ? (
+          <TouchableOpacity
+            style={styles.deleteButton}
+            onPress={deleteDish}
+            disabled={working}
+          >
+            <Text style={styles.deleteText}>
+              {working ? 'Working…' : 'Delete dish'}
+            </Text>
+          </TouchableOpacity>
         ) : null}
       </ScrollView>
 
@@ -622,6 +743,19 @@ const styles = StyleSheet.create({
     color: Palette.textMuted,
     fontSize: 13,
     marginTop: 3,
+  },
+  deleteButton: {
+    marginTop: 32,
+    paddingVertical: 14,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E5484D',
+    alignItems: 'center',
+  },
+  deleteText: {
+    color: '#E5484D',
+    fontSize: 15,
+    fontWeight: '600',
   },
   footer: {
     padding: 16,

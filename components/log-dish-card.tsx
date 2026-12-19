@@ -348,6 +348,7 @@ export function LogDishCard({
       <View style={styles.nameRow}>
         <TextInput
           style={styles.nameInput}
+          autoCorrect={false}
           placeholder="What did you eat?"
           placeholderTextColor={Palette.textMuted}
           value={entry.name}
@@ -406,6 +407,7 @@ export function LogDishCard({
           <View style={styles.variantInputRow}>
             <TextInput
               style={styles.variantInput}
+              autoCorrect={false}
               placeholder={`Which ${entry.name.trim()}? Like Pistachio`}
               placeholderTextColor={Palette.textMuted}
               value={newDishFlavor}
@@ -498,6 +500,7 @@ export function LogDishCard({
             <View style={styles.variantInputRow}>
               <TextInput
                 style={styles.variantInput}
+                autoCorrect={false}
                 placeholder="Like Pistachio or Steak"
                 placeholderTextColor={Palette.textMuted}
                 value={variantDraft}

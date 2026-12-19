@@ -856,6 +856,7 @@ export default function EditReviewScreen() {
                   value={flavorDraft}
                   onChangeText={setFlavorDraft}
                   onSubmitEditing={addFlavor}
+                  autoCorrect={false}
                   placeholder="Like Pistachio or Steak"
                   placeholderTextColor={Palette.textMuted}
                   maxLength={40}

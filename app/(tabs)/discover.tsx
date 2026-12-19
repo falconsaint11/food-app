@@ -100,7 +100,9 @@ type Stats = {
   topLocationCounts: Map<string, number>;
 };
 
-type Ranked = Stats & { averageRating: number; score: number };
+// icon: restaurants only, the emoji of their most reviewed kind of food,
+// shown when there's no photo.
+type Ranked = Stats & { averageRating: number; score: number; icon?: string };
 
 type NearbySpot = Ranked & { distanceMiles: number };
 
@@ -700,6 +702,9 @@ export default function DiscoverScreen() {
     const locations = new Map<string, Stats>();
     const restaurants = new Map<string, Stats>();
     const dishes = new Map<string, Stats>();
+    // Per restaurant (pooled by brand): how many reviews each food emoji got.
+    const iconCounts = new Map<string, Map<string, number>>();
+    const groupOf = new Map<string, string>();
     let total = 0;
 
     for (const review of reviews) {
@@ -711,6 +716,14 @@ export default function DiscoverScreen() {
       const isThisWeek = new Date(review.created_at).getTime() >= weekAgo;
       const name = restaurant.brands?.name ?? restaurant.name;
       const groupKey = restaurant.brand_id ?? restaurant.id;
+
+      groupOf.set(restaurant.id, groupKey);
+      const icon = dishIcon(dish.name);
+      if (icon !== '🍽️') {
+        const counts = iconCounts.get(groupKey) ?? new Map<string, number>();
+        counts.set(icon, (counts.get(icon) ?? 0) + 1);
+        iconCounts.set(groupKey, counts);
+      }
 
       addReview(
         locations,
@@ -759,6 +772,12 @@ export default function DiscoverScreen() {
     }
 
     const mean = reviews.length > 0 ? total / reviews.length : 3;
+
+    const restaurantIcon = (locationId: string) => {
+      const counts = iconCounts.get(groupOf.get(locationId) ?? locationId);
+      if (!counts) return '🍽️';
+      return [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    };
     const byScore = (a: Ranked, b: Ranked) => b.score - a.score || b.count - a.count;
 
     // Restaurant cards link to their most reviewed location; chains say how
@@ -766,14 +785,15 @@ export default function DiscoverScreen() {
     const rankedRestaurants = rank(restaurants, mean).map((stats) => ({
       ...stats,
       id: topLocation(stats),
+      icon: restaurantIcon(topLocation(stats)),
       subtitle:
         stats.locations.size > 1
           ? `${stats.locations.size} locations`
           : stats.subtitle,
     }));
-    const rankedLocations = rank(locations, mean).filter(
-      (stats) => stats.latitude !== null && stats.longitude !== null
-    );
+    const rankedLocations = rank(locations, mean)
+      .filter((stats) => stats.latitude !== null && stats.longitude !== null)
+      .map((stats) => ({ ...stats, icon: restaurantIcon(stats.id) }));
     const rankedDishes = rank(dishes, mean).map((stats) => ({
       ...stats,
       id: topLocation(stats),
@@ -789,6 +809,7 @@ export default function DiscoverScreen() {
         meta: reviewsText(stats.count),
         subtitle: stats.subtitle,
         photoPath: stats.photoPath,
+        icon: stats.icon,
       }))
     );
 
@@ -1074,6 +1095,7 @@ export default function DiscoverScreen() {
       rating: stats.averageRating,
       meta: meta ? meta(stats) : reviewsText(stats.count),
       photoPath: stats.photoPath,
+      icon: stats.icon ?? '🍽️',
       onPress: () => openRestaurant(stats.id),
     }));
   }
@@ -1427,6 +1449,7 @@ export default function DiscoverScreen() {
                   rating: spot.averageRating,
                   meta: `${spot.distanceMiles < 10 ? spot.distanceMiles.toFixed(1) : Math.round(spot.distanceMiles)} mi`,
                   photoPath: spot.photoPath,
+                  icon: spot.icon ?? '🍽️',
                   onPress: () => openRestaurant(spot.id),
                 })),
                 'large'
