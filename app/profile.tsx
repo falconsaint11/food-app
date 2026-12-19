@@ -415,17 +415,8 @@ export default function ProfileScreen() {
         </TouchableOpacity>
       </View>
 
-      <TouchableOpacity
-        style={styles.compareButton}
-        activeOpacity={0.7}
-        onPress={() => router.push("/compare")}
-      >
-        <Text style={styles.compareTitle}>Which was better?</Text>
-        <Text style={styles.compareSubtext}>
-          Settle close calls between dishes and restaurants you rated the same
-        </Text>
-      </TouchableOpacity>
-
+      {/* "Which was better?" (app/compare.tsx) is hidden until it's
+          redesigned. */}
       <View style={styles.section}>
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Top Dishes</Text>
@@ -782,23 +773,6 @@ const styles = StyleSheet.create({
     color: Palette.text,
     fontSize: 21,
     fontWeight: "700",
-  },
-  compareButton: {
-    marginTop: 32,
-    borderWidth: 1,
-    borderColor: Palette.accent,
-    borderRadius: 14,
-    padding: 16,
-  },
-  compareTitle: {
-    color: Palette.text,
-    fontSize: 17,
-    fontWeight: "700",
-  },
-  compareSubtext: {
-    color: Palette.textSecondary,
-    fontSize: 14,
-    marginTop: 4,
   },
   rankLink: {
     fontSize: 14,

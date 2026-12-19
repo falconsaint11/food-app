@@ -1,7 +1,7 @@
 import { formatRating, useIsPremium } from "@/lib/ratings";
 import { supabase } from "@/lib/supabase";
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -26,6 +26,8 @@ type FeedItem = {
   photo_path: string | null;
   created_at: string;
   date_eaten: string | null;
+  // Dishes logged together share one (see reviews.visit_id).
+  visit_id: string | null;
   review_tags: {
     tagged_user_id: string;
     profiles: { username: string; display_name: string | null } | null;
@@ -73,6 +75,8 @@ type RestaurantFeedItem = {
 };
 type FeedEntry =
   | { kind: "dish"; at: string; item: FeedItem }
+  // Several dishes logged together: one post you swipe through.
+  | { kind: "visit"; at: string; items: FeedItem[] }
   | { kind: "restaurant"; at: string; item: RestaurantFeedItem };
 type FeedTab = "popular" | "following" | "recent";
 const FEED_TABS: { key: FeedTab; label: string }[] = [
@@ -91,6 +95,7 @@ const REVIEW_SELECT = `
   photo_path,
   created_at,
   date_eaten,
+  visit_id,
   review_tags (
     tagged_user_id,
     profiles:tagged_user_id (username, display_name)
@@ -121,11 +126,98 @@ const REVIEW_SELECT = `
     dishes (name, variant_label)
   )
 `;
+function reviewPopularity(item: FeedItem) {
+  return (
+    (item.review_reactions ?? []).length + (item.review_comments ?? []).length
+  );
+}
+
 function popularity(entry: FeedEntry) {
-  return entry.kind === "dish"
-    ? (entry.item.review_reactions ?? []).length +
-        (entry.item.review_comments ?? []).length
-    : entry.item.likeUserIds.length + entry.item.commentCount;
+  if (entry.kind === "dish") return reviewPopularity(entry.item);
+  if (entry.kind === "visit") {
+    return entry.items.reduce((sum, item) => sum + reviewPopularity(item), 0);
+  }
+  return entry.item.likeUserIds.length + entry.item.commentCount;
+}
+
+// The user of any kind of post.
+function entryUserId(entry: FeedEntry) {
+  return entry.kind === "visit" ? entry.items[0].user_id : entry.item.user_id;
+}
+
+// Reviews logged together (same visit_id) become one visit post, in the
+// order they were logged.
+function groupVisits(items: FeedItem[]): FeedEntry[] {
+  const groups = new Map<string, FeedItem[]>();
+  const entries: FeedEntry[] = [];
+
+  for (const item of items) {
+    const key = item.visit_id ?? item.id;
+    const group = groups.get(key);
+    if (group) {
+      group.push(item);
+    } else {
+      groups.set(key, [item]);
+    }
+  }
+
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      entries.push({ kind: "dish", at: group[0].created_at, item: group[0] });
+    } else {
+      const ordered = [...group].sort((a, b) =>
+        a.created_at.localeCompare(b.created_at),
+      );
+      entries.push({
+        kind: "visit",
+        at: ordered[ordered.length - 1].created_at,
+        items: ordered,
+      });
+    }
+  }
+
+  return entries;
+}
+
+// Swipe through the dishes of a visit post, with dots for where you are.
+function VisitPager({
+  items,
+  renderPage,
+}: {
+  items: FeedItem[];
+  renderPage: (item: FeedItem) => ReactNode;
+}) {
+  const [width, setWidth] = useState(0);
+  const [page, setPage] = useState(0);
+
+  return (
+    <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+      {width > 0 ? (
+        <ScrollView
+          horizontal
+          pagingEnabled
+          showsHorizontalScrollIndicator={false}
+          onMomentumScrollEnd={(event) =>
+            setPage(Math.round(event.nativeEvent.contentOffset.x / width))
+          }
+        >
+          {items.map((item) => (
+            <View key={item.id} style={{ width }}>
+              {renderPage(item)}
+            </View>
+          ))}
+        </ScrollView>
+      ) : null}
+      <View style={styles.pagerDots}>
+        {items.map((item, index) => (
+          <View
+            key={item.id}
+            style={[styles.pagerDot, index === page && styles.pagerDotOn]}
+          />
+        ))}
+      </View>
+    </View>
+  );
 }
 export default function HomeScreen() {
   const isPremium = useIsPremium();
@@ -210,11 +302,7 @@ export default function HomeScreen() {
     ]);
     if (error) throw new Error(error.message);
     const entries: FeedEntry[] = [
-      ...((data ?? []) as unknown as FeedItem[]).map((item) => ({
-        kind: "dish" as const,
-        at: item.created_at,
-        item,
-      })),
+      ...groupVisits((data ?? []) as unknown as FeedItem[]),
       ...restaurantItems.map((item) => ({
         kind: "restaurant" as const,
         at: item.visited_at,
@@ -224,7 +312,7 @@ export default function HomeScreen() {
     entries.sort((a, b) => b.at.localeCompare(a.at));
     // Popular and Recent show everyone, so leave out people you blocked or
     // who blocked you.
-    const visible = await withoutHiddenUsers(entries, (entry) => entry.item.user_id);
+    const visible = await withoutHiddenUsers(entries, entryUserId);
     return visible.slice(0, limit);
   }
   // A post can appear in more than one tab, so likes update every tab.
@@ -247,18 +335,19 @@ export default function HomeScreen() {
       change: (
         reactions: FeedItem["review_reactions"],
       ) => FeedItem["review_reactions"],
-    ) =>
-      updateFeeds((entry) =>
-        entry.kind === "dish" && entry.item.id === item.id
-          ? {
-              ...entry,
-              item: {
-                ...entry.item,
-                review_reactions: change(entry.item.review_reactions ?? []),
-              },
-            }
-          : entry,
-      );
+    ) => {
+      const update = (review: FeedItem) =>
+        review.id === item.id
+          ? { ...review, review_reactions: change(review.review_reactions ?? []) }
+          : review;
+      updateFeeds((entry) => {
+        if (entry.kind === "dish") return { ...entry, item: update(entry.item) };
+        if (entry.kind === "visit") {
+          return { ...entry, items: entry.items.map(update) };
+        }
+        return entry;
+      });
+    };
     const unlike = (reactions: FeedItem["review_reactions"]) =>
       reactions.filter((reaction) => reaction.user_id !== userId);
     const like = (reactions: FeedItem["review_reactions"]) => [
@@ -542,6 +631,145 @@ export default function HomeScreen() {
       </TouchableOpacity>
     );
   }
+  function renderDishPage(item: FeedItem) {
+    const commentCount = item.review_comments?.length ?? 0;
+    const expanded = expandedReviews.includes(item.id);
+    const reviewText = item.review_text ?? "";
+    const isLong = reviewText.length > 240;
+    const visibleText =
+      isLong && !expanded
+        ? reviewText.slice(0, 240).trimEnd() + "…"
+        : reviewText;
+    const restaurant = item.dishes?.restaurants;
+    const likeCount = (item.review_reactions ?? []).length;
+    const liked = (item.review_reactions ?? []).some(
+      (reaction) => reaction.user_id === currentUserId,
+    );
+    const photoUrl = item.photo_path
+      ? getPhotoUrl(item.photo_path)
+      : null;
+    return (
+      <>
+        <View style={styles.foodRow}>
+          {photoUrl ? null : (
+            <View style={styles.dishIconTile}>
+              <Text style={styles.dishIconText}>
+                {dishIcon(item.dishes?.name ?? "")}
+              </Text>
+            </View>
+          )}
+          <View style={styles.foodInfo}>
+            <TouchableOpacity
+              onPress={() =>
+                router.push({
+                  pathname: "/review/[id]",
+                  params: {
+                    id: item.id,
+                  },
+                })
+              }
+            >
+              <Text style={styles.dishName}>
+                {item.dishes
+                  ? withFlavors(item.dishes.name, item.review_flavors)
+                  : "Unknown dish"}
+              </Text>
+            </TouchableOpacity>
+            {restaurant ? (
+              <TouchableOpacity
+                onPress={() =>
+                  router.push({
+                    pathname: "/restaurant/[id]",
+                    params: {
+                      id: restaurant.id,
+                    },
+                  })
+                }
+              >
+                <Text style={styles.restaurantLink}>
+                  {withFlag(restaurant.name, restaurant.country_code)}
+                  {restaurant.city ? ` · ${restaurant.city}` : ""}
+                </Text>
+              </TouchableOpacity>
+            ) : (
+              <Text style={styles.restaurantName}>
+                Unknown restaurant
+              </Text>
+            )}
+          </View>
+          <Text style={styles.rating}>
+            {formatRating(item.rating, isPremium)}★
+          </Text>
+        </View>
+        {photoUrl ? (
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => openReview(item.id)}
+          >
+            <Image
+              source={{ uri: photoUrl }}
+              style={styles.reviewPhoto}
+              resizeMode="cover"
+            />
+          </TouchableOpacity>
+        ) : null}
+        {reviewText.length > 0 ? (
+          <View>
+            <Text style={styles.review}>{visibleText}</Text>
+            {isLong ? (
+              <TouchableOpacity onPress={() => toggleExpanded(item.id)}>
+                <Text style={styles.readMore}>
+                  {expanded ? "Show less" : "Read more"}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
+        {(item.review_tags ?? []).length > 0 ? (
+          <View style={styles.wentWithRow}>
+            <Text style={styles.wentWithLabel}>Went with </Text>
+            {(item.review_tags ?? []).map((tag, i) => (
+              <TouchableOpacity
+                key={tag.tagged_user_id}
+                onPress={() => router.push(`/user/${tag.tagged_user_id}`)}
+              >
+                <Text style={styles.tagLink}>
+                  @{tag.profiles?.username ?? "user"}
+                  {i < item.review_tags.length - 1 ? ", " : ""}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        ) : null}
+        <View style={styles.engagementRow}>
+          {/* Every reaction counts as a like. */}
+          <TouchableOpacity
+            style={styles.engagementItem}
+            onPress={() => toggleLike(item)}
+            hitSlop={10}
+            accessibilityLabel={liked ? "Unlike" : "Like"}
+          >
+            <Text style={[styles.heart, liked && styles.heartOn]}>
+              {liked ? "♥" : "♡"}
+            </Text>
+            {likeCount > 0 ? (
+              <Text style={styles.engagementText}>{likeCount}</Text>
+            ) : null}
+          </TouchableOpacity>
+          {commentCount > 0 ? (
+            <Text style={styles.commentCount}>
+              {commentCount} {commentCount === 1 ? "comment" : "comments"}
+            </Text>
+          ) : null}
+        </View>
+        <TouchableOpacity onPress={() => openReview(item.id)}>
+          <Text style={styles.viewReview}>
+            {commentCount > 0 ? "View comments" : "Add a comment"}
+          </Text>
+        </TouchableOpacity>
+      </>
+    );
+  }
   function renderRestaurantCard(item: RestaurantFeedItem) {
     const openRestaurant = () =>
       router.push({
@@ -683,23 +911,20 @@ export default function HomeScreen() {
           if (entry.kind === "restaurant") {
             return renderRestaurantCard(entry.item);
           }
+          if (entry.kind === "visit") {
+            const first = entry.items[0];
+            return (
+              <View key={`visit-${first.id}`} style={styles.card}>
+                {renderUserRow(
+                  first.user_id,
+                  first.profiles,
+                  `Ate ${entry.items.length} dishes · ${formatDate(first.date_eaten, first.created_at)}`,
+                )}
+                <VisitPager items={entry.items} renderPage={renderDishPage} />
+              </View>
+            );
+          }
           const item = entry.item;
-          const commentCount = item.review_comments?.length ?? 0;
-          const expanded = expandedReviews.includes(item.id);
-          const reviewText = item.review_text ?? "";
-          const isLong = reviewText.length > 240;
-          const visibleText =
-            isLong && !expanded
-              ? reviewText.slice(0, 240).trimEnd() + "…"
-              : reviewText;
-          const restaurant = item.dishes?.restaurants;
-          const likeCount = (item.review_reactions ?? []).length;
-          const liked = (item.review_reactions ?? []).some(
-            (reaction) => reaction.user_id === currentUserId,
-          );
-          const photoUrl = item.photo_path
-            ? getPhotoUrl(item.photo_path)
-            : null;
           return (
             <View key={item.id} style={styles.card}>
               {renderUserRow(
@@ -707,123 +932,7 @@ export default function HomeScreen() {
                 item.profiles,
                 `Eaten ${formatDate(item.date_eaten, item.created_at)}`,
               )}
-              <View style={styles.foodRow}>
-                {photoUrl ? null : (
-                  <View style={styles.dishIconTile}>
-                    <Text style={styles.dishIconText}>
-                      {dishIcon(item.dishes?.name ?? "")}
-                    </Text>
-                  </View>
-                )}
-                <View style={styles.foodInfo}>
-                  <TouchableOpacity
-                    onPress={() =>
-                      router.push({
-                        pathname: "/review/[id]",
-                        params: {
-                          id: item.id,
-                        },
-                      })
-                    }
-                  >
-                    <Text style={styles.dishName}>
-                      {item.dishes
-                        ? withFlavors(item.dishes.name, item.review_flavors)
-                        : "Unknown dish"}
-                    </Text>
-                  </TouchableOpacity>
-                  {restaurant ? (
-                    <TouchableOpacity
-                      onPress={() =>
-                        router.push({
-                          pathname: "/restaurant/[id]",
-                          params: {
-                            id: restaurant.id,
-                          },
-                        })
-                      }
-                    >
-                      <Text style={styles.restaurantLink}>
-                        {withFlag(restaurant.name, restaurant.country_code)}
-                        {restaurant.city ? ` · ${restaurant.city}` : ""}
-                      </Text>
-                    </TouchableOpacity>
-                  ) : (
-                    <Text style={styles.restaurantName}>
-                      Unknown restaurant
-                    </Text>
-                  )}
-                </View>
-                <Text style={styles.rating}>
-                  {formatRating(item.rating, isPremium)}★
-                </Text>
-              </View>
-              {photoUrl ? (
-                <TouchableOpacity
-                  activeOpacity={0.85}
-                  onPress={() => openReview(item.id)}
-                >
-                  <Image
-                    source={{ uri: photoUrl }}
-                    style={styles.reviewPhoto}
-                    resizeMode="cover"
-                  />
-                </TouchableOpacity>
-              ) : null}
-              {reviewText.length > 0 ? (
-                <View>
-                  <Text style={styles.review}>{visibleText}</Text>
-                  {isLong ? (
-                    <TouchableOpacity onPress={() => toggleExpanded(item.id)}>
-                      <Text style={styles.readMore}>
-                        {expanded ? "Show less" : "Read more"}
-                      </Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-              ) : null}
-              {(item.review_tags ?? []).length > 0 ? (
-                <View style={styles.wentWithRow}>
-                  <Text style={styles.wentWithLabel}>Went with </Text>
-                  {(item.review_tags ?? []).map((tag, i) => (
-                    <TouchableOpacity
-                      key={tag.tagged_user_id}
-                      onPress={() => router.push(`/user/${tag.tagged_user_id}`)}
-                    >
-                      <Text style={styles.tagLink}>
-                        @{tag.profiles?.username ?? "user"}
-                        {i < item.review_tags.length - 1 ? ", " : ""}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              ) : null}
-              <View style={styles.engagementRow}>
-                {/* Every reaction counts as a like. */}
-                <TouchableOpacity
-                  style={styles.engagementItem}
-                  onPress={() => toggleLike(item)}
-                  hitSlop={10}
-                  accessibilityLabel={liked ? "Unlike" : "Like"}
-                >
-                  <Text style={[styles.heart, liked && styles.heartOn]}>
-                    {liked ? "♥" : "♡"}
-                  </Text>
-                  {likeCount > 0 ? (
-                    <Text style={styles.engagementText}>{likeCount}</Text>
-                  ) : null}
-                </TouchableOpacity>
-                {commentCount > 0 ? (
-                  <Text style={styles.commentCount}>
-                    {commentCount} {commentCount === 1 ? "comment" : "comments"}
-                  </Text>
-                ) : null}
-              </View>
-              <TouchableOpacity onPress={() => openReview(item.id)}>
-                <Text style={styles.viewReview}>
-                  {commentCount > 0 ? "View comments" : "Add a comment"}
-                </Text>
-              </TouchableOpacity>
+              {renderDishPage(item)}
             </View>
           );
         })
@@ -897,6 +1006,21 @@ const styles = StyleSheet.create({
     color: Palette.textMuted,
     marginTop: 6,
     lineHeight: 21,
+  },
+  pagerDots: {
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: 6,
+    marginTop: 10,
+  },
+  pagerDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: Palette.borderStrong,
+  },
+  pagerDotOn: {
+    backgroundColor: Palette.accent,
   },
   card: {
     paddingVertical: 18,
