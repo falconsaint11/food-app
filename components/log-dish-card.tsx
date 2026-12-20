@@ -36,9 +36,27 @@ export type DishResult = {
 // "+ New" (dish null).
 export type FlavorPick = { dish: DishResult | null; label: string };
 
+// The boxes the Log tab adds dishes from. Only a label for the card: it
+// isn't saved or used as a tag, since an appetizer can be someone's meal.
+export type Course = "drink" | "appetizer" | "meal" | "dessert";
+
+export const COURSES: {
+  key: Course;
+  label: string;
+  icon: string;
+  prompt: string;
+}[] = [
+  { key: "drink", label: "Drink", icon: "🥤", prompt: "What did you drink?" },
+  { key: "appetizer", label: "Appetizer", icon: "🥟", prompt: "Which appetizer?" },
+  { key: "meal", label: "Meal", icon: "🍽️", prompt: "What did you eat?" },
+  { key: "dessert", label: "Dessert", icon: "🧁", prompt: "Which dessert?" },
+];
+
 // One dish in a visit being logged.
 export type DishEntry = {
   key: string;
+
+  course: Course;
 
   name: string;
 
@@ -73,9 +91,13 @@ export type DishEntry = {
   tagsTouched: boolean;
 };
 
-export function createDishEntry(name = ""): DishEntry {
+export function createDishEntry(
+  course: Course = "meal",
+  name = "",
+): DishEntry {
   return {
     key: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    course,
     name,
     matchedDish: null,
     variantParent: null,
@@ -125,8 +147,7 @@ type LogDishCardProps = {
   // several.
   otherPhotos: { name: string; uri: string }[];
 
-  // Omitted for the only card, which can't be removed.
-  onRemove?: () => void;
+  onRemove: () => void;
 
   disabled: boolean;
 };
@@ -155,9 +176,9 @@ export function LogDishCard({
   // A flavor being typed for a dish that isn't on the menu yet.
   const [newDishFlavor, setNewDishFlavor] = useState<string | null>(null);
 
-  const [expanded, setExpanded] = useState(
-    Boolean(entry.notes || entry.photoUri),
-  );
+  // Tags are tucked away; photo and review are always shown once the dish
+  // has a name.
+  const [showTags, setShowTags] = useState(false);
 
   // Pre-select tags from the dish name ("Cheeseburger" -> Burger).
   useEffect(() => {
@@ -338,35 +359,36 @@ export function LogDishCard({
 
   const picks = flavorPicks(entry);
 
-  const detailCount =
-    (entry.notes.trim() ? 1 : 0) +
-    (entry.photoUri ? 1 : 0) +
-    (entry.tags.length > 0 ? 1 : 0);
+  const course = COURSES.find((option) => option.key === entry.course) ?? COURSES[2];
+  const named = entry.name.trim().length > 0;
 
   return (
     <View style={styles.card}>
-      <View style={styles.nameRow}>
-        <TextInput
-          style={styles.nameInput}
-          autoCorrect={false}
-          placeholder="What did you eat?"
-          placeholderTextColor={Palette.textMuted}
-          value={entry.name}
-          onChangeText={changeName}
-          editable={!disabled}
-        />
+      <View style={styles.courseRow}>
+        <Text style={styles.courseLabel}>
+          {course.icon} {course.label}
+        </Text>
 
-        {onRemove ? (
-          <TouchableOpacity
-            style={styles.removeButton}
-            onPress={onRemove}
-            disabled={disabled}
-            accessibilityLabel="Remove dish"
-          >
-            <Text style={styles.removeText}>✕</Text>
-          </TouchableOpacity>
-        ) : null}
+        <TouchableOpacity
+          style={styles.removeButton}
+          onPress={onRemove}
+          disabled={disabled}
+          accessibilityLabel="Remove dish"
+        >
+          <Text style={styles.removeText}>✕</Text>
+        </TouchableOpacity>
       </View>
+
+      <TextInput
+        style={styles.nameInput}
+        autoCorrect={false}
+        placeholder={course.prompt}
+        placeholderTextColor={Palette.textMuted}
+        value={entry.name}
+        onChangeText={changeName}
+        editable={!disabled}
+        autoFocus={!named}
+      />
 
       {results.length > 0 && !entry.matchedDish ? (
         <View style={styles.results}>
@@ -524,28 +546,8 @@ export function LogDishCard({
         compact
       />
 
-      <TouchableOpacity onPress={() => setExpanded((open) => !open)}>
-        <Text style={styles.detailsToggle}>
-          {expanded
-            ? "− Hide details"
-            : detailCount > 0
-              ? `+ Notes, photo, tags (${detailCount} added)`
-              : "+ Notes, photo, tags"}
-        </Text>
-      </TouchableOpacity>
-
-      {expanded ? (
+      {named ? (
         <View style={styles.details}>
-          <TextInput
-            style={styles.notesInput}
-            placeholder="What did you think?"
-            placeholderTextColor={Palette.textMuted}
-            multiline
-            value={entry.notes}
-            onChangeText={(notes) => onChange({ notes })}
-            editable={!disabled}
-          />
-
           {entry.photoUri ? (
             <View>
               <Image
@@ -568,8 +570,10 @@ export function LogDishCard({
               <TouchableOpacity
                 style={styles.addPhotoButton}
                 onPress={pickPhoto}
+                disabled={disabled}
               >
-                <Text style={styles.addPhotoText}>+ Add photo</Text>
+                <Text style={styles.addPhotoIcon}>📷</Text>
+                <Text style={styles.addPhotoText}>Add a photo</Text>
               </TouchableOpacity>
 
               {/* One photo of the whole table can go on every dish in it. */}
@@ -591,7 +595,29 @@ export function LogDishCard({
             </View>
           )}
 
+          <TextInput
+            style={styles.notesInput}
+            placeholder="What did you think?"
+            placeholderTextColor={Palette.textMuted}
+            multiline
+            value={entry.notes}
+            onChangeText={(notes) => onChange({ notes })}
+            editable={!disabled}
+          />
+
           {allTags.length > 0 ? (
+            <TouchableOpacity onPress={() => setShowTags((open) => !open)}>
+              <Text style={styles.detailsToggle}>
+                {showTags
+                  ? "− Hide tags"
+                  : entry.tags.length > 0
+                    ? `+ Tags (${entry.tags.length})`
+                    : "+ Tags"}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+
+          {showTags ? (
             <View style={styles.tagChips}>
               {allTags.map((tag) => {
                 const selected = entry.tags.includes(tag.slug);
@@ -724,17 +750,22 @@ const styles = StyleSheet.create({
     backgroundColor: Palette.surface,
   },
 
-  nameRow: {
+  courseRow: {
     flexDirection: "row",
-
     alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 2,
+  },
 
-    marginBottom: 6,
+  courseLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: Palette.accent,
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
   },
 
   nameInput: {
-    flex: 1,
-
     fontSize: 17,
 
     fontWeight: "600",
@@ -875,9 +906,14 @@ const styles = StyleSheet.create({
 
     borderRadius: 10,
 
-    paddingVertical: 12,
+    paddingVertical: 28,
 
     alignItems: "center",
+  },
+
+  addPhotoIcon: {
+    fontSize: 26,
+    marginBottom: 4,
   },
 
   addPhotoText: {

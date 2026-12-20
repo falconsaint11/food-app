@@ -22,6 +22,7 @@ import {
 } from "react-native";
 
 import {
+  COURSES,
   createDishEntry,
   DishEntry,
   DishResult,
@@ -222,7 +223,7 @@ export default function LogScreen() {
   // Bumped when the tab comes back into focus, e.g. after adding a menu.
   const [menuRefresh, setMenuRefresh] = useState(0);
 
-  const [dishes, setDishes] = useState<DishEntry[]>(() => [createDishEntry()]);
+  const [dishes, setDishes] = useState<DishEntry[]>([]);
 
   // Optional, separate from dish ratings. 0 means "not rated".
   const [restaurantRating, setRestaurantRating] = useState(0);
@@ -1399,7 +1400,7 @@ export default function LogScreen() {
 
     clearRestaurant();
 
-    setDishes([createDishEntry()]);
+    setDishes([]);
 
     setRestaurantRating(0);
 
@@ -1552,7 +1553,7 @@ export default function LogScreen() {
       } else {
         selectRestaurant(data as RestaurantResult);
 
-        setDishes([createDishEntry(prefillDishName ?? "")]);
+        setDishes([createDishEntry("meal", prefillDishName ?? "")]);
       }
 
       // Clear so reopening the tab later starts fresh.
@@ -1811,104 +1812,129 @@ export default function LogScreen() {
           </>
         )}
 
-        <View style={styles.dateRow}>
-          <Text style={[styles.label, styles.dateLabel]}>When?</Text>
+        {/* Everything below waits until there's a restaurant. */}
+        {restaurantChosen ? (
+          <>
+            <Text style={[styles.label, styles.sectionLabel]}>
+              What did you have?
+            </Text>
 
-          <View style={styles.dateValue}>
-            {toDateKey(dateEaten) === toDateKey(new Date()) ? (
-              <Text style={styles.todayText}>Today</Text>
+            {dishes.map((dish) => (
+              <LogDishCard
+                key={dish.key}
+                entry={dish}
+                allTags={allTags}
+                onSearch={searchMenu}
+                onLoadVariants={loadVariants}
+                onChange={(patch) => updateDish(dish.key, patch)}
+                otherPhotos={dishes.flatMap((other) =>
+                  other.key !== dish.key &&
+                  other.photoUri &&
+                  !dishes
+                    .slice(0, dishes.indexOf(other))
+                    .some((earlier) => earlier.photoUri === other.photoUri)
+                    ? [{ name: other.name.trim(), uri: other.photoUri }]
+                    : [],
+                )}
+                onRemove={() => removeDish(dish.key)}
+                disabled={loading}
+              />
+            ))}
+
+            {/* Add as many of each as you had; the box is only a label. */}
+            <View style={styles.courseGrid}>
+              {COURSES.map((course) => (
+                <TouchableOpacity
+                  key={course.key}
+                  style={[
+                    styles.courseBox,
+                    dishes.length > 0 && styles.courseBoxSmall,
+                  ]}
+                  onPress={() =>
+                    setDishes((current) => [...current, createDishEntry(course.key)])
+                  }
+                  disabled={loading}
+                >
+                  <Text
+                    style={[
+                      styles.courseIcon,
+                      dishes.length > 0 && styles.courseIconSmall,
+                    ]}
+                  >
+                    {course.icon}
+                  </Text>
+                  <Text style={styles.courseText}>
+                    {dishes.length > 0 ? `+ ${course.label}` : course.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={[styles.label, styles.sectionLabel, styles.visitHeading]}>
+              About the visit
+            </Text>
+
+            <View style={styles.optionalLabelRow}>
+              <Text style={[styles.label, styles.sectionLabel]}>
+                {restaurantChosen
+                  ? `How was ${restaurantName.trim()}?`
+                  : "How was the restaurant?"}{" "}
+                <Text style={styles.optionalText}>(optional)</Text>
+              </Text>
+
+              {restaurantRating > 0 ? (
+                <TouchableOpacity onPress={() => setRestaurantRating(0)}>
+                  <Text style={styles.clearRatingText}>Clear</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            <StarRatingInput
+              value={restaurantRating}
+              onChange={setRestaurantRating}
+              compact
+            />
+
+            {/* Revealed once the restaurant is rated, to keep the screen short. */}
+            {restaurantRating > 0 || restaurantNotes ? (
+              <TextInput
+                style={styles.restaurantNotesInput}
+                placeholder="What stood out about the restaurant? (optional)"
+                placeholderTextColor={Palette.textMuted}
+                multiline
+                maxLength={2000}
+                value={restaurantNotes}
+                onChangeText={setRestaurantNotes}
+                editable={!loading}
+              />
             ) : null}
 
-            <DateTimePicker
-              value={dateEaten}
-              mode="date"
-              display="compact"
-              maximumDate={new Date()}
-              themeVariant="dark"
-              accentColor={Palette.accent}
-              onValueChange={(_event, date) => setDateEaten(date)}
-              disabled={loading}
-            />
-          </View>
-        </View>
-
-        <Text style={[styles.label, styles.sectionLabel]}>
-          What did you eat?
-        </Text>
-
-        {dishes.map((dish) => (
-          <LogDishCard
-            key={dish.key}
-            entry={dish}
-            allTags={allTags}
-            onSearch={searchMenu}
-            onLoadVariants={loadVariants}
-            onChange={(patch) => updateDish(dish.key, patch)}
-            otherPhotos={dishes.flatMap((other) =>
-              other.key !== dish.key &&
-              other.photoUri &&
-              !dishes
-                .slice(0, dishes.indexOf(other))
-                .some((earlier) => earlier.photoUri === other.photoUri)
-                ? [{ name: other.name.trim(), uri: other.photoUri }]
-                : [],
-            )}
-            onRemove={dishes.length > 1 ? () => removeDish(dish.key) : undefined}
-            disabled={loading}
-          />
-        ))}
-
-        <TouchableOpacity
-          style={styles.addDishButton}
-          onPress={() => setDishes((current) => [...current, createDishEntry()])}
-          disabled={loading}
-        >
-          <Text style={styles.addDishText}>+ Add another dish</Text>
-        </TouchableOpacity>
-
-        <View style={styles.optionalLabelRow}>
-          <Text style={[styles.label, styles.sectionLabel]}>
-            {restaurantChosen
-              ? `How was ${restaurantName.trim()}?`
-              : "How was the restaurant?"}{" "}
-            <Text style={styles.optionalText}>(optional)</Text>
-          </Text>
-
-          {restaurantRating > 0 ? (
-            <TouchableOpacity onPress={() => setRestaurantRating(0)}>
-              <Text style={styles.clearRatingText}>Clear</Text>
-            </TouchableOpacity>
-          ) : null}
-        </View>
-
-        <StarRatingInput
-          value={restaurantRating}
-          onChange={setRestaurantRating}
-          compact
-        />
-
-        {/* Revealed once the restaurant is rated, to keep the screen short. */}
-        {restaurantRating > 0 || restaurantNotes ? (
-          <TextInput
-            style={styles.restaurantNotesInput}
-            placeholder="What stood out about the restaurant? (optional)"
-            placeholderTextColor={Palette.textMuted}
-            multiline
-            maxLength={2000}
-            value={restaurantNotes}
-            onChangeText={setRestaurantNotes}
-            editable={!loading}
-          />
-        ) : null}
-
-        {restaurantRating > 0 || restaurantNotes || restaurantPhotoUri ? (
-          restaurantPhotoUri ? (
-            <View style={styles.restaurantPhotoBox}>
-              <Image
-                source={{ uri: restaurantPhotoUri }}
-                style={styles.restaurantPhoto}
-              />
-              <View style={styles.restaurantPhotoActions}>
+            {restaurantRating > 0 || restaurantNotes || restaurantPhotoUri ? (
+              restaurantPhotoUri ? (
+                <View style={styles.restaurantPhotoBox}>
+                  <Image
+                    source={{ uri: restaurantPhotoUri }}
+                    style={styles.restaurantPhoto}
+                  />
+                  <View style={styles.restaurantPhotoActions}>
+                    <TouchableOpacity
+                      onPress={async () => {
+                        const uri = await pickPhoto("Photo of the place");
+                        if (uri) setRestaurantPhotoUri(uri);
+                      }}
+                      disabled={loading}
+                    >
+                      <Text style={styles.restaurantPhotoLink}>Change photo</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => setRestaurantPhotoUri(null)}
+                      disabled={loading}
+                    >
+                      <Text style={styles.clearRatingText}>Remove</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
                 <TouchableOpacity
                   onPress={async () => {
                     const uri = await pickPhoto("Photo of the place");
@@ -1916,111 +1942,152 @@ export default function LogScreen() {
                   }}
                   disabled={loading}
                 >
-                  <Text style={styles.restaurantPhotoLink}>Change photo</Text>
+                  <Text style={styles.restaurantPhotoLink}>
+                    + Add a photo of the place
+                  </Text>
                 </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => setRestaurantPhotoUri(null)}
+              )
+            ) : null}
+
+            <View style={styles.dateRow}>
+              <Text style={[styles.label, styles.dateLabel]}>When?</Text>
+
+              <View style={styles.dateValue}>
+                {toDateKey(dateEaten) === toDateKey(new Date()) ? (
+                  <Text style={styles.todayText}>Today</Text>
+                ) : null}
+
+                <DateTimePicker
+                  value={dateEaten}
+                  mode="date"
+                  display="compact"
+                  maximumDate={new Date()}
+                  themeVariant="dark"
+                  accentColor={Palette.accent}
+                  onValueChange={(_event, date) => setDateEaten(date)}
                   disabled={loading}
-                >
-                  <Text style={styles.clearRatingText}>Remove</Text>
-                </TouchableOpacity>
+                />
               </View>
             </View>
-          ) : (
-            <TouchableOpacity
-              onPress={async () => {
-                const uri = await pickPhoto("Photo of the place");
-                if (uri) setRestaurantPhotoUri(uri);
-              }}
-              disabled={loading}
-            >
-              <Text style={styles.restaurantPhotoLink}>
-                + Add a photo of the place
+
+            <TouchableOpacity onPress={() => setShowFriends((open) => !open)}>
+              <Text style={styles.friendsToggle}>
+                {showFriends
+                  ? "− Who’d you go with?"
+                  : selectedFriends.length > 0
+                    ? `+ Who’d you go with? (${selectedFriends.length} selected)`
+                    : "+ Who’d you go with?"}
               </Text>
             </TouchableOpacity>
-          )
+
+            {showFriends ? (
+              <View style={styles.friendsSection}>
+                {friendsLoading ? (
+                  <ActivityIndicator size="small" style={styles.friendsLoading} />
+                ) : friends.length === 0 ? (
+                  <Text style={styles.friendsHelper}>No mutual followers yet.</Text>
+                ) : (
+                  <>
+                    <TextInput
+                      style={styles.input}
+                      autoCorrect={false}
+                      placeholder="Search your mutual followers..."
+                      placeholderTextColor={Palette.textMuted}
+                      value={friendSearch}
+                      onChangeText={setFriendSearch}
+                    />
+
+                    {visibleFriends.map((friend) => {
+                      const selected = selectedFriends.includes(friend.id);
+
+                      return (
+                        <TouchableOpacity
+                          key={friend.id}
+                          style={[
+                            styles.friendRow,
+                            selected && styles.friendSelected,
+                          ]}
+                          onPress={() => toggleFriend(friend.id)}
+                          disabled={loading}
+                        >
+                          <View>
+                            <Text style={styles.friendName}>
+                              {friend.display_name || friend.username}
+                            </Text>
+
+                            <Text style={styles.friendHandle}>
+                              @{friend.username}
+                            </Text>
+                          </View>
+
+                          <Text style={styles.friendCheck}>
+                            {selected ? "✓" : "+"}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </>
+                )}
+              </View>
+            ) : null}
+
+            <TouchableOpacity
+              style={[styles.button, loading && styles.buttonDisabled]}
+              onPress={logVisit}
+              disabled={loading}
+            >
+              <Text style={styles.buttonText}>
+                {loading
+                  ? "Saving..."
+                  : namedDishes.length > 0
+                    ? `Log ${plural(namedDishes.length, "dish")}`
+                    : "Save Restaurant Rating"}
+              </Text>
+            </TouchableOpacity>
+          </>
         ) : null}
-
-        <TouchableOpacity onPress={() => setShowFriends((open) => !open)}>
-          <Text style={styles.friendsToggle}>
-            {showFriends
-              ? "− Who’d you go with?"
-              : selectedFriends.length > 0
-                ? `+ Who’d you go with? (${selectedFriends.length} selected)`
-                : "+ Who’d you go with?"}
-          </Text>
-        </TouchableOpacity>
-
-        {showFriends ? (
-          <View style={styles.friendsSection}>
-            {friendsLoading ? (
-              <ActivityIndicator size="small" style={styles.friendsLoading} />
-            ) : friends.length === 0 ? (
-              <Text style={styles.friendsHelper}>No mutual followers yet.</Text>
-            ) : (
-              <>
-                <TextInput
-                  style={styles.input}
-                  autoCorrect={false}
-                  placeholder="Search your mutual followers..."
-                  placeholderTextColor={Palette.textMuted}
-                  value={friendSearch}
-                  onChangeText={setFriendSearch}
-                />
-
-                {visibleFriends.map((friend) => {
-                  const selected = selectedFriends.includes(friend.id);
-
-                  return (
-                    <TouchableOpacity
-                      key={friend.id}
-                      style={[
-                        styles.friendRow,
-                        selected && styles.friendSelected,
-                      ]}
-                      onPress={() => toggleFriend(friend.id)}
-                      disabled={loading}
-                    >
-                      <View>
-                        <Text style={styles.friendName}>
-                          {friend.display_name || friend.username}
-                        </Text>
-
-                        <Text style={styles.friendHandle}>
-                          @{friend.username}
-                        </Text>
-                      </View>
-
-                      <Text style={styles.friendCheck}>
-                        {selected ? "✓" : "+"}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </>
-            )}
-          </View>
-        ) : null}
-
-        <TouchableOpacity
-          style={[styles.button, loading && styles.buttonDisabled]}
-          onPress={logVisit}
-          disabled={loading}
-        >
-          <Text style={styles.buttonText}>
-            {loading
-              ? "Saving..."
-              : namedDishes.length > 0
-                ? `Log ${plural(namedDishes.length, "dish")}`
-                : "Save Restaurant Rating"}
-          </Text>
-        </TouchableOpacity>
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
+  courseGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+    marginBottom: 8,
+  },
+  courseBox: {
+    flexBasis: "47%",
+    flexGrow: 1,
+    alignItems: "center",
+    paddingVertical: 22,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Palette.borderStrong,
+    backgroundColor: Palette.surface,
+  },
+  courseBoxSmall: {
+    flexBasis: "22%",
+    paddingVertical: 10,
+  },
+  courseIcon: {
+    fontSize: 30,
+    marginBottom: 6,
+  },
+  courseIconSmall: {
+    fontSize: 20,
+    marginBottom: 2,
+  },
+  courseText: {
+    color: Palette.text,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  visitHeading: {
+    marginTop: 28,
+  },
   keyboardView: {
     flex: 1,
   },
@@ -2301,27 +2368,7 @@ const styles = StyleSheet.create({
     paddingRight: 12,
   },
 
-  addDishButton: {
-    borderWidth: 1,
 
-    borderStyle: "dashed",
-
-    borderColor: Palette.borderStrong,
-
-    borderRadius: 14,
-
-    paddingVertical: 14,
-
-    alignItems: "center",
-  },
-
-  addDishText: {
-    fontSize: 15,
-
-    fontWeight: "600",
-
-    color: Palette.textSecondary,
-  },
 
   optionalLabelRow: {
     flexDirection: "row",
