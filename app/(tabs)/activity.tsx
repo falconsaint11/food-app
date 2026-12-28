@@ -280,6 +280,10 @@ export default function ActivityScreen() {
       return 'started following you.';
     }
 
+    if (item.type === 'tag') {
+      return `tagged you at ${item.dishName}.`;
+    }
+
     if (
       item.type === 'reaction'
     ) {
@@ -300,6 +304,10 @@ export default function ActivityScreen() {
       item.type === 'follow'
     ) {
       return '👤';
+    }
+
+    if (item.type === 'tag') {
+      return '🍽️';
     }
 
     if (

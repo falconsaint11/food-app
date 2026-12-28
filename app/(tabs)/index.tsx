@@ -45,6 +45,7 @@ type FeedItem = {
       name: string;
       city: string | null;
       country_code: string | null;
+      brand_id: string | null;
     } | null;
   } | null;
   review_reactions: {
@@ -64,6 +65,8 @@ type RestaurantFeedItem = {
   notes: string | null;
   visited_at: string;
   restaurantId: string;
+  // Set for chains, so a brand-wide rating matches any location's dishes.
+  brandId: string | null;
   restaurantName: string;
   countryCode: string | null;
   city: string | null;
@@ -75,8 +78,14 @@ type RestaurantFeedItem = {
 };
 type FeedEntry =
   | { kind: "dish"; at: string; item: FeedItem }
-  // Several dishes logged together: one post you swipe through.
-  | { kind: "visit"; at: string; items: FeedItem[] }
+  // Dishes logged together, and the restaurant rating if it was rated on
+  // the same visit: one post you swipe through.
+  | {
+      kind: "visit";
+      at: string;
+      items: FeedItem[];
+      rating?: RestaurantFeedItem;
+    }
   | { kind: "restaurant"; at: string; item: RestaurantFeedItem };
 type FeedTab = "popular" | "following" | "recent";
 const FEED_TABS: { key: FeedTab; label: string }[] = [
@@ -112,7 +121,8 @@ const REVIEW_SELECT = `
       id,
       name,
       city,
-      country_code
+      country_code,
+      brand_id
     )
   ),
   review_reactions (
@@ -135,7 +145,12 @@ function reviewPopularity(item: FeedItem) {
 function popularity(entry: FeedEntry) {
   if (entry.kind === "dish") return reviewPopularity(entry.item);
   if (entry.kind === "visit") {
-    return entry.items.reduce((sum, item) => sum + reviewPopularity(item), 0);
+    return (
+      entry.items.reduce((sum, item) => sum + reviewPopularity(item), 0) +
+      (entry.rating
+        ? entry.rating.likeUserIds.length + entry.rating.commentCount
+        : 0)
+    );
   }
   return entry.item.likeUserIds.length + entry.item.commentCount;
 }
@@ -179,13 +194,64 @@ function groupVisits(items: FeedItem[]): FeedEntry[] {
   return entries;
 }
 
+// Space between dishes while swiping, so they don't touch.
+const PAGE_GAP = 24;
+
+// The day as YYYY-MM-DD on the phone's calendar, like reviews.date_eaten.
+function localDateKey(iso: string) {
+  const date = new Date(iso);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+// Puts each restaurant rating into the dish post from the same visit: same
+// person, same restaurant (or chain), same day. Ratings with no dish post
+// stay their own post.
+function attachRatings(
+  dishEntries: FeedEntry[],
+  ratings: RestaurantFeedItem[],
+): FeedEntry[] {
+  const entries = [...dishEntries];
+  const leftover: FeedEntry[] = [];
+
+  for (const rating of ratings) {
+    const day = localDateKey(rating.visited_at);
+    const index = entries.findIndex((entry) => {
+      if (entry.kind === "restaurant") return false;
+      if (entry.kind === "visit" && entry.rating) return false;
+      const first = entry.kind === "visit" ? entry.items[0] : entry.item;
+      const place = first.dishes?.restaurants;
+      if (first.user_id !== rating.user_id || !place) return false;
+      const samePlace =
+        place.id === rating.restaurantId ||
+        (!!rating.brandId && place.brand_id === rating.brandId);
+      const visitDay = first.date_eaten ?? localDateKey(first.created_at);
+      return samePlace && visitDay === day;
+    });
+
+    if (index === -1) {
+      leftover.push({ kind: "restaurant", at: rating.visited_at, item: rating });
+      continue;
+    }
+
+    const entry = entries[index];
+    entries[index] =
+      entry.kind === "visit"
+        ? { ...entry, rating }
+        : entry.kind === "dish"
+          ? { kind: "visit", at: entry.at, items: [entry.item], rating }
+          : entry;
+  }
+
+  return [...entries, ...leftover];
+}
+
 // Swipe through the dishes of a visit post, with dots for where you are.
 function VisitPager({
-  items,
-  renderPage,
+  pages,
 }: {
-  items: FeedItem[];
-  renderPage: (item: FeedItem) => ReactNode;
+  pages: { key: string; content: ReactNode }[];
 }) {
   const [width, setWidth] = useState(0);
   const [page, setPage] = useState(0);
@@ -195,23 +261,36 @@ function VisitPager({
       {width > 0 ? (
         <ScrollView
           horizontal
-          pagingEnabled
+          snapToInterval={width + PAGE_GAP}
+          snapToAlignment="start"
+          decelerationRate="fast"
+          disableIntervalMomentum
           showsHorizontalScrollIndicator={false}
           onMomentumScrollEnd={(event) =>
-            setPage(Math.round(event.nativeEvent.contentOffset.x / width))
+            setPage(
+              Math.round(
+                event.nativeEvent.contentOffset.x / (width + PAGE_GAP),
+              ),
+            )
           }
         >
-          {items.map((item) => (
-            <View key={item.id} style={{ width }}>
-              {renderPage(item)}
+          {pages.map((page, index) => (
+            <View
+              key={page.key}
+              style={{
+                width,
+                marginRight: index < pages.length - 1 ? PAGE_GAP : 0,
+              }}
+            >
+              {page.content}
             </View>
           ))}
         </ScrollView>
       ) : null}
       <View style={styles.pagerDots}>
-        {items.map((item, index) => (
+        {pages.map((pageItem, index) => (
           <View
-            key={item.id}
+            key={pageItem.key}
             style={[styles.pagerDot, index === page && styles.pagerDotOn]}
           />
         ))}
@@ -301,14 +380,10 @@ export default function HomeScreen() {
       loadRestaurantFeed(userIds, limit),
     ]);
     if (error) throw new Error(error.message);
-    const entries: FeedEntry[] = [
-      ...groupVisits((data ?? []) as unknown as FeedItem[]),
-      ...restaurantItems.map((item) => ({
-        kind: "restaurant" as const,
-        at: item.visited_at,
-        item,
-      })),
-    ];
+    const entries = attachRatings(
+      groupVisits((data ?? []) as unknown as FeedItem[]),
+      restaurantItems,
+    );
     entries.sort((a, b) => b.at.localeCompare(a.at));
     // Popular and Recent show everyone, so leave out people you blocked or
     // who blocked you.
@@ -379,11 +454,15 @@ export default function HomeScreen() {
     const userId = currentUserId;
     const liked = item.likeUserIds.includes(userId);
     const setLikes = (likeUserIds: string[]) =>
-      updateFeeds((entry) =>
-        entry.kind === "restaurant" && entry.item.id === item.id
-          ? { ...entry, item: { ...entry.item, likeUserIds } }
-          : entry,
-      );
+      updateFeeds((entry) => {
+        if (entry.kind === "restaurant" && entry.item.id === item.id) {
+          return { ...entry, item: { ...entry.item, likeUserIds } };
+        }
+        if (entry.kind === "visit" && entry.rating?.id === item.id) {
+          return { ...entry, rating: { ...entry.rating, likeUserIds } };
+        }
+        return entry;
+      });
     setLikes(
       liked
         ? item.likeUserIds.filter((id) => id !== userId)
@@ -525,6 +604,7 @@ export default function HomeScreen() {
           notes: row.notes?.trim() || null,
           visited_at: row.visited_at,
           restaurantId,
+          brandId: row.brand_id,
           restaurantName: row.restaurant_id
             ? (row.restaurants?.brands?.name ?? row.restaurants?.name ?? "")
             : (brandName.get(row.brand_id ?? "") ?? ""),
@@ -770,7 +850,7 @@ export default function HomeScreen() {
       </>
     );
   }
-  function renderRestaurantCard(item: RestaurantFeedItem) {
+  function renderRestaurantPage(item: RestaurantFeedItem) {
     const openRestaurant = () =>
       router.push({
         pathname: "/restaurant/[id]",
@@ -780,12 +860,7 @@ export default function HomeScreen() {
       router.push({ pathname: "/visit/[id]", params: { id: item.id } });
     const liked = !!currentUserId && item.likeUserIds.includes(currentUserId);
     return (
-      <View key={`restaurant-${item.id}`} style={styles.card}>
-        {renderUserRow(
-          item.user_id,
-          item.profiles,
-          `Visited ${formatDate(null, item.visited_at)}`,
-        )}
+      <>
         <View style={styles.foodRow}>
           <View style={styles.foodInfo}>
             <TouchableOpacity onPress={openVisit}>
@@ -860,6 +935,18 @@ export default function HomeScreen() {
             {item.commentCount > 0 ? "View comments" : "Add a comment"}
           </Text>
         </TouchableOpacity>
+      </>
+    );
+  }
+  function renderRestaurantCard(item: RestaurantFeedItem) {
+    return (
+      <View key={`restaurant-${item.id}`} style={styles.card}>
+        {renderUserRow(
+          item.user_id,
+          item.profiles,
+          `Visited ${formatDate(null, item.visited_at)}`,
+        )}
+        {renderRestaurantPage(item)}
       </View>
     );
   }
@@ -913,14 +1000,30 @@ export default function HomeScreen() {
           }
           if (entry.kind === "visit") {
             const first = entry.items[0];
+            const count = entry.items.length;
             return (
               <View key={`visit-${first.id}`} style={styles.card}>
                 {renderUserRow(
                   first.user_id,
                   first.profiles,
-                  `Ate ${entry.items.length} dishes · ${formatDate(first.date_eaten, first.created_at)}`,
+                  `${count === 1 ? "Ate 1 dish" : `Ate ${count} dishes`} · ${formatDate(first.date_eaten, first.created_at)}`,
                 )}
-                <VisitPager items={entry.items} renderPage={renderDishPage} />
+                <VisitPager
+                  pages={[
+                    ...(entry.rating
+                      ? [
+                          {
+                            key: `rating-${entry.rating.id}`,
+                            content: renderRestaurantPage(entry.rating),
+                          },
+                        ]
+                      : []),
+                    ...entry.items.map((item) => ({
+                      key: item.id,
+                      content: renderDishPage(item),
+                    })),
+                  ]}
+                />
               </View>
             );
           }

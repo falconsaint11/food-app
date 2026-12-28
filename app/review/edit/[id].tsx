@@ -17,6 +17,8 @@ import {
 } from 'react-native';
 
 import { getBrandLocationIds } from '@/lib/brands';
+import { fetchMutualFollowers, type TaggableFriend } from '@/lib/friends';
+import { fetchTags, type Tag } from '@/lib/tags';
 import { supabase } from '@/lib/supabase';
 import { Palette } from '@/constants/theme';
 
@@ -74,6 +76,15 @@ export default function EditReviewScreen() {
   const [removeExistingPhoto, setRemoveExistingPhoto] =
     useState(false);
 
+  // Who you went with. It's the same for every dish of the visit, so saving
+  // updates them all.
+  const [visitId, setVisitId] = useState<string | null>(null);
+  const [friends, setFriends] = useState<TaggableFriend[]>([]);
+  const [wentWith, setWentWith] = useState<string[]>([]);
+  // Your tag votes on this dish.
+  const [allTags, setAllTags] = useState<Tag[]>([]);
+  const [tagSlugs, setTagSlugs] = useState<string[]>([]);
+  const [reviewDishId, setReviewDishId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -124,6 +135,12 @@ export default function EditReviewScreen() {
         review_text,
         date_eaten,
         photo_path,
+        dish_id,
+        visit_id,
+        review_tags (
+          tagged_user_id,
+          profiles:tagged_user_id (id, username, display_name)
+        ),
         review_flavors (
           dishes (name_key)
         ),
@@ -172,6 +189,41 @@ export default function EditReviewScreen() {
       router.back();
       return;
     }
+
+    setVisitId(data.visit_id ?? null);
+    setReviewDishId(data.dish_id ?? null);
+
+    const tagged = (
+      (data.review_tags ?? []) as unknown as {
+        tagged_user_id: string;
+        profiles: TaggableFriend | null;
+      }[]
+    );
+    setWentWith(tagged.map((row) => row.tagged_user_id));
+
+    // Friends you can tag, plus anyone already tagged (even if you no longer
+    // follow each other, so they can still be removed).
+    Promise.all([
+      fetchMutualFollowers(user.id),
+      fetchTags(),
+      supabase
+        .from('dish_tag_votes')
+        .select('tag')
+        .eq('user_id', user.id)
+        .eq('dish_id', data.dish_id),
+    ])
+      .then(([mutuals, tags, { data: votes }]) => {
+        const byId = new Map(mutuals.map((friend) => [friend.id, friend]));
+        for (const row of tagged) {
+          if (row.profiles && !byId.has(row.profiles.id)) {
+            byId.set(row.profiles.id, row.profiles);
+          }
+        }
+        setFriends([...byId.values()]);
+        setAllTags(tags);
+        setTagSlugs((votes ?? []).map((vote) => vote.tag as string));
+      })
+      .catch((loadError) => console.log('Could not load friends or tags:', loadError));
 
     setRating(Number(data.rating));
     setReviewText(data.review_text ?? '');
@@ -371,6 +423,87 @@ export default function EditReviewScreen() {
   }
 
   // Camera or library, whichever they want.
+  // "Went with" is per visit: every dish you logged on it gets the same
+  // people.
+  async function saveWentWith(userId: string) {
+    const { data: visitReviews, error: visitError } = visitId
+      ? await supabase
+          .from('reviews')
+          .select('id')
+          .eq('user_id', userId)
+          .eq('visit_id', visitId)
+      : { data: [{ id }], error: null };
+
+    if (visitError) throw new Error(visitError.message);
+
+    const reviewIds = (visitReviews ?? []).map((row) => row.id as string);
+    if (reviewIds.length === 0) return;
+
+    let removal = supabase
+      .from('review_tags')
+      .delete()
+      .in('review_id', reviewIds);
+    if (wentWith.length > 0) {
+      removal = removal.not('tagged_user_id', 'in', `(${wentWith.join(',')})`);
+    }
+    const { error: removeError } = await removal;
+    if (removeError) throw new Error(removeError.message);
+
+    if (wentWith.length === 0) return;
+
+    const { error: addError } = await supabase.from('review_tags').upsert(
+      reviewIds.flatMap((reviewId) =>
+        wentWith.map((friendId) => ({
+          review_id: reviewId,
+          tagged_user_id: friendId,
+        }))
+      ),
+      { onConflict: 'review_id,tagged_user_id', ignoreDuplicates: true }
+    );
+    if (addError) throw new Error(addError.message);
+  }
+
+  // Your tags on the dish are votes; a tag shows publicly once enough people
+  // agree.
+  async function saveTagVotes(userId: string, dishId: string | null) {
+    if (!dishId) return;
+
+    let removal = supabase
+      .from('dish_tag_votes')
+      .delete()
+      .eq('user_id', userId)
+      .eq('dish_id', dishId);
+    if (tagSlugs.length > 0) {
+      removal = removal.not('tag', 'in', `(${tagSlugs.join(',')})`);
+    }
+    const { error: removeError } = await removal;
+    if (removeError) throw new Error(removeError.message);
+
+    if (tagSlugs.length === 0) return;
+
+    const { error: addError } = await supabase.from('dish_tag_votes').upsert(
+      tagSlugs.map((tag) => ({ user_id: userId, dish_id: dishId, tag })),
+      { onConflict: 'user_id,dish_id,tag', ignoreDuplicates: true }
+    );
+    if (addError) throw new Error(addError.message);
+  }
+
+  function toggleFriend(friendId: string) {
+    setWentWith((current) =>
+      current.includes(friendId)
+        ? current.filter((other) => other !== friendId)
+        : [...current, friendId]
+    );
+  }
+
+  function toggleTag(slug: string) {
+    setTagSlugs((current) =>
+      current.includes(slug)
+        ? current.filter((other) => other !== slug)
+        : [...current, slug]
+    );
+  }
+
   function pickPhoto() {
     Alert.alert('Add a photo', undefined, [
       { text: 'Take photo', onPress: () => choosePhoto('camera') },
@@ -623,6 +756,9 @@ export default function EditReviewScreen() {
           if (flavorsError) throw new Error(flavorsError.message);
         }
       }
+
+      await saveWentWith(user.id);
+      await saveTagVotes(user.id, flavorDishes?.dishId ?? reviewDishId);
 
       const replacingPhoto =
         existingPhotoPath &&
@@ -988,6 +1124,75 @@ export default function EditReviewScreen() {
             </TouchableOpacity>
           )}
         </View>
+
+        <View style={styles.section}>
+          <Text style={styles.label}>Went with</Text>
+          {friends.length === 0 ? (
+            <Text style={styles.flavorHint}>
+              Follow each other with someone to tag them.
+            </Text>
+          ) : (
+            <>
+              <Text style={styles.flavorHint}>
+                Changes every dish from this visit.
+              </Text>
+              <View style={styles.ratingGrid}>
+                {friends.map((friend) => {
+                  const selected = wentWith.includes(friend.id);
+                  return (
+                    <TouchableOpacity
+                      key={friend.id}
+                      style={[
+                        styles.ratingButton,
+                        selected && styles.ratingButtonSelected,
+                      ]}
+                      onPress={() => toggleFriend(friend.id)}
+                    >
+                      <Text
+                        style={[
+                          styles.ratingButtonText,
+                          selected && styles.ratingButtonTextSelected,
+                        ]}
+                      >
+                        @{friend.username}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </>
+          )}
+        </View>
+
+        {allTags.length > 0 ? (
+          <View style={styles.section}>
+            <Text style={styles.label}>Tags</Text>
+            <View style={styles.ratingGrid}>
+              {allTags.map((tag) => {
+                const selected = tagSlugs.includes(tag.slug);
+                return (
+                  <TouchableOpacity
+                    key={tag.slug}
+                    style={[
+                      styles.ratingButton,
+                      selected && styles.ratingButtonSelected,
+                    ]}
+                    onPress={() => toggleTag(tag.slug)}
+                  >
+                    <Text
+                      style={[
+                        styles.ratingButtonText,
+                        selected && styles.ratingButtonTextSelected,
+                      ]}
+                    >
+                      {tag.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
 
         <View style={styles.section}>
           <Text style={styles.label}>

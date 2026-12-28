@@ -36,6 +36,7 @@ import { getBrandLocationIds } from "@/lib/brands";
 import { uploadPhoto } from "@/lib/photos";
 import { supabase } from "@/lib/supabase";
 import { fetchTags, Tag } from "@/lib/tags";
+import { clearLogDraft, loadLogDraft, saveLogDraft } from "@/lib/log-draft";
 import { Palette } from "@/constants/theme";
 
 type RestaurantResult = {
@@ -248,6 +249,11 @@ export default function LogScreen() {
 
   const [loading, setLoading] = useState(false);
   const isCurator = useIsCurator();
+
+  // The form is saved on the phone as you fill it in (see lib/log-draft).
+  // Nothing is saved until the earlier draft has been loaded.
+  const [draftUserId, setDraftUserId] = useState<string | null>(null);
+  const [draftReady, setDraftReady] = useState(false);
 
   const googleSearchTimeout = useRef<ReturnType<typeof setTimeout> | null>(
     null,
@@ -1417,7 +1423,130 @@ export default function LogScreen() {
     setShowFriends(false);
 
     resetGoogleSession();
+
+    if (draftUserId) clearLogDraft(draftUserId);
   }
+
+  function confirmStartOver() {
+    Alert.alert("Start over?", "This clears everything you've filled in.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Start over", style: "destructive", onPress: resetForm },
+    ]);
+  }
+
+  // Bring back the visit you were in the middle of logging.
+  useEffect(() => {
+    let cancelled = false;
+    // Opened from a restaurant or dish page: start from that instead.
+    const openedWithRestaurant = Boolean(prefill.restaurantId);
+
+    async function restoreDraft() {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const userId = session?.user.id ?? null;
+
+      if (cancelled) return;
+
+      const draft =
+        userId && !openedWithRestaurant ? await loadLogDraft(userId) : null;
+
+      if (cancelled) return;
+
+      if (draft) {
+        const place = draft.restaurant;
+        setRestaurantName(place.name);
+        setSelectedRestaurantId(place.selectedRestaurantId);
+        setGooglePlaceId(place.googlePlaceId);
+        setManualRestaurant(place.manual);
+        setAtManualRestaurant(place.atManual);
+        setIsFoodTruck(place.isFoodTruck);
+        setWebsite(place.website);
+        setAddress(place.address);
+        setCity(place.city);
+        setState(place.state);
+        setLatitude(place.latitude);
+        setLongitude(place.longitude);
+        setDishes(draft.dishes);
+        setRestaurantRating(draft.restaurantRating);
+        setRestaurantNotes(draft.restaurantNotes);
+        setRestaurantPhotoUri(draft.restaurantPhotoUri);
+        setDateEaten(new Date(draft.dateEaten));
+        setSelectedFriends(draft.selectedFriends);
+      }
+
+      setDraftUserId(userId);
+      setDraftReady(true);
+    }
+
+    restoreDraft();
+
+    return () => {
+      cancelled = true;
+    };
+    // Only on first open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Save as you go, a moment after the last change.
+  useEffect(() => {
+    if (!draftReady || !draftUserId) return;
+
+    if (!restaurantChosen) {
+      clearLogDraft(draftUserId);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      saveLogDraft(draftUserId, {
+        savedAt: new Date().toISOString(),
+        restaurant: {
+          name: restaurantName,
+          selectedRestaurantId,
+          googlePlaceId,
+          manual: manualRestaurant,
+          atManual: atManualRestaurant,
+          isFoodTruck,
+          website,
+          address,
+          city,
+          state,
+          latitude,
+          longitude,
+        },
+        dishes,
+        restaurantRating,
+        restaurantNotes,
+        restaurantPhotoUri,
+        dateEaten: dateEaten.toISOString(),
+        selectedFriends,
+      });
+    }, 500);
+
+    return () => clearTimeout(timer);
+  }, [
+    draftReady,
+    draftUserId,
+    restaurantChosen,
+    restaurantName,
+    selectedRestaurantId,
+    googlePlaceId,
+    manualRestaurant,
+    atManualRestaurant,
+    isFoodTruck,
+    website,
+    address,
+    city,
+    state,
+    latitude,
+    longitude,
+    dishes,
+    restaurantRating,
+    restaurantNotes,
+    restaurantPhotoUri,
+    dateEaten,
+    selectedFriends,
+  ]);
 
   useEffect(() => {
     async function loadSearchLocation() {
@@ -1614,6 +1743,18 @@ export default function LogScreen() {
       >
         <Text style={styles.title}>Log a Visit</Text>
 
+        {restaurantChosen ? (
+          <View style={styles.draftNote}>
+            <Text style={styles.draftNoteText}>
+              Saved as you go. Add dishes as they come out, then post when
+              you&apos;re done.
+            </Text>
+            <TouchableOpacity onPress={confirmStartOver} hitSlop={8}>
+              <Text style={styles.draftNoteAction}>Start over</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         {showRestaurantSearch ? (
           <>
             <Text style={styles.label}>Where did you eat?</Text>
@@ -1629,7 +1770,7 @@ export default function LogScreen() {
 
             {restaurantResults.length > 0 ? (
               <View style={styles.resultsBox}>
-                <Text style={styles.resultsLabel}>On Food App</Text>
+                <Text style={styles.resultsLabel}>On Wotri</Text>
 
                 {restaurantResults.map((restaurant) => {
                   const locationText =
@@ -2102,6 +2243,30 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
 
     backgroundColor: Palette.background,
+  },
+
+  draftNote: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginTop: 8,
+    marginBottom: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: Palette.surface,
+  },
+
+  draftNoteText: {
+    flex: 1,
+    color: Palette.textMuted,
+    fontSize: 13,
+  },
+
+  draftNoteAction: {
+    color: Palette.accent,
+    fontSize: 13,
+    fontWeight: "600",
   },
 
   title: {

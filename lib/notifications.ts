@@ -3,7 +3,7 @@ import { supabase } from '@/lib/supabase';
 
 export type NotificationItem = {
   id: string;
-  type: 'follow' | 'reaction' | 'comment';
+  type: 'follow' | 'reaction' | 'comment' | 'tag';
   actorId: string;
   actorName: string;
   actorUsername: string;
@@ -229,7 +229,10 @@ export async function getNotifications() {
     };
   });
 
-  const visitNotifications = await getVisitNotifications(user.id, readKeys);
+  const [visitNotifications, tagNotifications] = await Promise.all([
+    getVisitNotifications(user.id, readKeys),
+    getTagNotifications(user.id, readKeys),
+  ]);
 
   // Nothing from blocked users (either way).
   const visible = await withoutHiddenUsers(
@@ -238,6 +241,7 @@ export async function getNotifications() {
       ...reactionNotifications,
       ...commentNotifications,
       ...visitNotifications,
+      ...tagNotifications,
     ],
     (notification) => notification.actorId,
   );
@@ -438,5 +442,132 @@ async function getVisitNotifications(
         isRead: readKeys.has(id),
       };
     }),
+  ];
+}
+
+// "Dylan tagged you at AZ88": someone said you went with them. One per
+// visit, however many dishes it has; a tagged restaurant rating counts too.
+async function getTagNotifications(
+  userId: string,
+  readKeys: Set<string>,
+): Promise<NotificationItem[]> {
+  type ReviewTagRow = {
+    created_at: string;
+    reviews: {
+      id: string;
+      user_id: string;
+      visit_id: string | null;
+      dishes: {
+        name: string;
+        restaurants: { name: string; brands: { name: string } | null } | null;
+      } | null;
+      profiles: ActorProfile | null;
+    } | null;
+  };
+
+  type RatingTagRow = {
+    id: string;
+    created_at: string;
+    restaurant_ratings: {
+      id: string;
+      user_id: string;
+      restaurants: { name: string; brands: { name: string } | null } | null;
+      profiles: ActorProfile | null;
+    } | null;
+  };
+
+  const [{ data: reviewTags, error: reviewTagError }, { data: ratingTags, error: ratingTagError }] =
+    await Promise.all([
+      supabase
+        .from('review_tags')
+        .select(
+          `
+          created_at,
+          reviews:review_id (
+            id,
+            user_id,
+            visit_id,
+            dishes (name, restaurants (name, brands (name))),
+            profiles:user_id (username, display_name)
+          )
+        `,
+        )
+        .eq('tagged_user_id', userId),
+      supabase
+        .from('restaurant_rating_tags')
+        .select(
+          `
+          id,
+          created_at,
+          restaurant_ratings:restaurant_rating_id (
+            id,
+            user_id,
+            restaurants (name, brands (name)),
+            profiles:user_id (username, display_name)
+          )
+        `,
+        )
+        .eq('tagged_user_id', userId),
+    ]);
+
+  if (reviewTagError) console.log('Tag notifications error:', reviewTagError.message);
+  if (ratingTagError) console.log('Tag notifications error:', ratingTagError.message);
+
+  const placeName = (
+    restaurant: { name: string; brands: { name: string } | null } | null | undefined,
+  ) => restaurant?.brands?.name ?? restaurant?.name ?? 'a restaurant';
+
+  const byVisit = new Map<string, NotificationItem>();
+
+  for (const row of (reviewTags ?? []) as unknown as ReviewTagRow[]) {
+    const review = row.reviews;
+    if (!review || review.user_id === userId) continue;
+
+    const id = `tag-${review.visit_id ?? review.id}`;
+    if (byVisit.has(id)) continue;
+
+    byVisit.set(id, {
+      id,
+      type: 'tag',
+      actorId: review.user_id,
+      actorName:
+        review.profiles?.display_name || review.profiles?.username || 'User',
+      actorUsername: review.profiles?.username ?? 'unknown',
+      createdAt: row.created_at,
+      reviewId: review.id,
+      dishName: placeName(review.dishes?.restaurants),
+      isRead: readKeys.has(id),
+    });
+  }
+
+  const ratingNotifications = ((ratingTags ?? []) as unknown as RatingTagRow[])
+    .filter((row) => row.restaurant_ratings && row.restaurant_ratings.user_id !== userId)
+    .map((row): NotificationItem => {
+      const rating = row.restaurant_ratings!;
+      const id = `tag-rating-${row.id}`;
+      return {
+        id,
+        type: 'tag',
+        actorId: rating.user_id,
+        actorName:
+          rating.profiles?.display_name || rating.profiles?.username || 'User',
+        actorUsername: rating.profiles?.username ?? 'unknown',
+        createdAt: row.created_at,
+        visitId: rating.id,
+        dishName: placeName(rating.restaurants),
+        isRead: readKeys.has(id),
+      };
+    });
+
+  // A visit with both dish and restaurant tags shows once, as the dishes.
+  const dishVisits = new Set(
+    [...byVisit.values()].map((item) => `${item.actorId}|${item.dishName}|${item.createdAt.slice(0, 10)}`),
+  );
+
+  return [
+    ...byVisit.values(),
+    ...ratingNotifications.filter(
+      (item) => !dishVisits.has(`${item.actorId}|${item.dishName}|${item.createdAt.slice(0, 10)}`),
+    ),
   ];
 }
