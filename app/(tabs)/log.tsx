@@ -35,6 +35,7 @@ import { useIsCurator } from "@/lib/admin";
 import { getBrandLocationIds } from "@/lib/brands";
 import { uploadPhoto } from "@/lib/photos";
 import { supabase } from "@/lib/supabase";
+import { functionErrorMessage } from "@/lib/function-error";
 import { fetchTags, Tag } from "@/lib/tags";
 import { clearLogDraft, loadLogDraft, saveLogDraft } from "@/lib/log-draft";
 import { Palette } from "@/constants/theme";
@@ -618,7 +619,7 @@ export default function LogScreen() {
       );
 
       if (error) {
-        throw new Error(error.message);
+        throw new Error(await functionErrorMessage(error));
       }
 
       const details = data as GooglePlaceDetails;

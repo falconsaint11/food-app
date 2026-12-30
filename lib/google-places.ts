@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { functionErrorMessage } from '@/lib/function-error';
 
 // One Google autocomplete suggestion, as the google-places-autocomplete
 // edge function returns it.
@@ -54,7 +55,7 @@ export async function searchGoogleFoodPlaces(
     }
   );
 
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(await functionErrorMessage(error));
 
   return Array.isArray(data?.suggestions) ? data.suggestions : [];
 }
@@ -78,7 +79,7 @@ export async function findOrCreateGoogleRestaurant(
     body: { placeId, sessionToken },
   });
 
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(await functionErrorMessage(error));
 
   const details = data as GooglePlaceDetails;
 

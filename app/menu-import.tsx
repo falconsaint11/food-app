@@ -23,6 +23,7 @@ import { Palette } from '@/constants/theme';
 import { useIsCurator } from '@/lib/admin';
 import { uploadPhoto } from '@/lib/photos';
 import { supabase } from '@/lib/supabase';
+import { functionErrorMessage, isConnectionError } from '@/lib/function-error';
 import { fetchTags, Tag } from '@/lib/tags';
 
 type ScannedDish = {
@@ -305,28 +306,26 @@ export default function MenuImportScreen() {
         continue;
       }
 
-      const { data, error } = await supabase.functions.invoke('menu-scan', {
-        body: {
-          image: asset.base64,
-          mediaType: 'image/jpeg',
-          restaurantId,
-        },
-      });
+      const send = () =>
+        supabase.functions.invoke('menu-scan', {
+          body: {
+            image: asset.base64,
+            mediaType: 'image/jpeg',
+            restaurantId,
+          },
+        });
+
+      let { data, error } = await send();
+
+      // A dropped connection gets one more try.
+      if (error && isConnectionError(error) && !closed.current) {
+        ({ data, error } = await send());
+      }
 
       if (closed.current) return;
 
       if (error) {
-        let message = error.message;
-
-        try {
-          const context = (error as { context?: Response }).context;
-          const body = await context?.json();
-          if (body?.error) message = body.error;
-        } catch {
-          // Keep the generic message.
-        }
-
-        failures.push(`Photo ${index + 1}: ${message}`);
+        failures.push(`Photo ${index + 1}: ${await functionErrorMessage(error)}`);
       } else {
         found.push(...((data?.dishes ?? []) as ScannedDish[]));
         read.push(asset);

@@ -22,6 +22,7 @@ import { fetchHiddenUserIds, unblockUser } from '@/lib/moderation';
 import { formatRating, useIsPremium } from '@/lib/ratings';
 import { dishLabel } from "@/lib/dishes";
 import { supabase } from '@/lib/supabase';
+import { fetchAutoTopDishes, fetchAutoTopRestaurants } from '@/lib/auto-picks';
 import { Palette } from '@/constants/theme';
 
 type PublicProfile = {
@@ -358,6 +359,12 @@ export default function UserProfileScreen() {
     }
 
     setTopDishes((dishData ?? []) as unknown as RankedDish[]);
+    // Nothing ranked yet: show their highest-rated picks instead.
+    if ((dishData ?? []).length === 0) {
+      fetchAutoTopDishes(id, "dishes")
+        .then(setTopDishes)
+        .catch((error) => console.log("Auto top dishes error:", error));
+    }
     // Top drinks are newer; a failure here leaves the section empty.
     const { data: rankedDrinkData, error: rankedDrinkError } = await supabase
       .from("drink_rankings")
@@ -366,6 +373,11 @@ export default function UserProfileScreen() {
       .order("rank", { ascending: true });
     if (rankedDrinkError) console.log("Top drinks error:", rankedDrinkError.message);
     setTopDrinks((rankedDrinkData ?? []) as unknown as RankedDish[]);
+    if (!rankedDrinkError && (rankedDrinkData ?? []).length === 0) {
+      fetchAutoTopDishes(id, "drinks")
+        .then(setTopDrinks)
+        .catch((error) => console.log("Auto top drinks error:", error));
+    }
 
     const {
       data: restaurantData,
@@ -415,6 +427,11 @@ export default function UserProfileScreen() {
     }
 
     setTopRestaurants((restaurantData ?? []) as unknown as RankedRestaurant[]);
+    if ((restaurantData ?? []).length === 0) {
+      fetchAutoTopRestaurants(id)
+        .then(setTopRestaurants)
+        .catch((error) => console.log("Auto top restaurants error:", error));
+    }
 
     const {
       data: diaryData,

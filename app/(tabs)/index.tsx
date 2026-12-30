@@ -938,6 +938,69 @@ export default function HomeScreen() {
       </>
     );
   }
+  // The restaurant rating in a visit post: a box above the dishes, so it
+  // reads as the rating for the whole visit rather than another dish.
+  function renderRestaurantBanner(item: RestaurantFeedItem) {
+    const openVisit = () =>
+      router.push({ pathname: "/visit/[id]", params: { id: item.id } });
+    const liked = !!currentUserId && item.likeUserIds.includes(currentUserId);
+    return (
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={openVisit}
+        style={styles.restaurantBanner}
+      >
+        <View style={styles.restaurantBannerBody}>
+          <Text style={styles.restaurantBannerLabel}>
+            🏠 THE RESTAURANT
+          </Text>
+          <View style={styles.restaurantBannerTop}>
+            <Text style={styles.restaurantBannerName} numberOfLines={1}>
+              {withFlag(item.restaurantName, item.countryCode)}
+            </Text>
+            <Text style={styles.restaurantBannerRating}>
+              {formatRating(item.rating, isPremium)}★
+            </Text>
+          </View>
+          {item.notes ? (
+            <Text style={styles.restaurantBannerNotes} numberOfLines={3}>
+              {item.notes}
+            </Text>
+          ) : null}
+          <View style={styles.restaurantBannerFooter}>
+            <TouchableOpacity
+              style={styles.engagementItem}
+              onPress={() => toggleRestaurantLike(item)}
+              hitSlop={10}
+              accessibilityLabel={liked ? "Unlike" : "Like"}
+            >
+              <Text style={[styles.heart, liked && styles.heartOn]}>
+                {liked ? "♥" : "♡"}
+              </Text>
+              {item.likeUserIds.length > 0 ? (
+                <Text style={styles.engagementText}>
+                  {item.likeUserIds.length}
+                </Text>
+              ) : null}
+            </TouchableOpacity>
+            <Text style={styles.commentCount}>
+              {item.commentCount > 0
+                ? `${item.commentCount} ${item.commentCount === 1 ? "comment" : "comments"}`
+                : "Add a comment"}
+            </Text>
+          </View>
+        </View>
+        {item.photoPath ? (
+          <Image
+            source={{ uri: getPhotoUrl(item.photoPath) }}
+            style={styles.restaurantBannerPhoto}
+            resizeMode="cover"
+          />
+        ) : null}
+      </TouchableOpacity>
+    );
+  }
+
   function renderRestaurantCard(item: RestaurantFeedItem) {
     return (
       <View key={`restaurant-${item.id}`} style={styles.card}>
@@ -1008,22 +1071,17 @@ export default function HomeScreen() {
                   first.profiles,
                   `${count === 1 ? "Ate 1 dish" : `Ate ${count} dishes`} · ${formatDate(first.date_eaten, first.created_at)}`,
                 )}
-                <VisitPager
-                  pages={[
-                    ...(entry.rating
-                      ? [
-                          {
-                            key: `rating-${entry.rating.id}`,
-                            content: renderRestaurantPage(entry.rating),
-                          },
-                        ]
-                      : []),
-                    ...entry.items.map((item) => ({
+                {entry.rating ? renderRestaurantBanner(entry.rating) : null}
+                {count === 1 ? (
+                  renderDishPage(first)
+                ) : (
+                  <VisitPager
+                    pages={entry.items.map((item) => ({
                       key: item.id,
                       content: renderDishPage(item),
-                    })),
-                  ]}
-                />
+                    }))}
+                  />
+                )}
               </View>
             );
           }
@@ -1206,6 +1264,59 @@ const styles = StyleSheet.create({
     color: Palette.textBody,
     marginTop: 3,
     fontWeight: "600",
+  },
+  restaurantBanner: {
+    flexDirection: "row",
+    gap: 12,
+    marginBottom: 14,
+    padding: 12,
+    borderRadius: 12,
+    borderLeftWidth: 3,
+    borderLeftColor: Palette.accent,
+    backgroundColor: Palette.surface,
+  },
+  restaurantBannerBody: {
+    flex: 1,
+  },
+  restaurantBannerLabel: {
+    fontSize: 11,
+    fontWeight: "700",
+    letterSpacing: 0.6,
+    color: Palette.accent,
+    marginBottom: 4,
+  },
+  restaurantBannerTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  restaurantBannerName: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: "700",
+    color: Palette.text,
+  },
+  restaurantBannerRating: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: Palette.text,
+  },
+  restaurantBannerNotes: {
+    marginTop: 4,
+    fontSize: 14,
+    color: Palette.textBody,
+  },
+  restaurantBannerFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    marginTop: 8,
+  },
+  restaurantBannerPhoto: {
+    width: 72,
+    height: 72,
+    borderRadius: 8,
+    alignSelf: "center",
   },
   restaurantLabel: {
     fontSize: 13,

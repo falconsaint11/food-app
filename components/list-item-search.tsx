@@ -11,6 +11,7 @@ import {
 
 import { ListType } from '@/lib/lists';
 import { supabase } from '@/lib/supabase';
+import { functionErrorMessage } from '@/lib/function-error';
 import { Palette } from '@/constants/theme';
 
 type SearchResult = {
@@ -209,7 +210,7 @@ export function ListItemSearch({ listType, onSelect }: ListItemSearchProps) {
     googleSessionToken.current = createSessionToken();
 
     if (error) {
-      throw new Error(error.message);
+      throw new Error(await functionErrorMessage(error));
     }
 
     const details = data as GooglePlaceDetails;

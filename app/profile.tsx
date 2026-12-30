@@ -1,6 +1,7 @@
 import { formatRating, useIsPremium } from "@/lib/ratings";
 import { dishLabel } from "@/lib/dishes";
 import { supabase } from "@/lib/supabase";
+import { fetchAutoTopDishes, fetchAutoTopRestaurants } from "@/lib/auto-picks";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import {
@@ -187,6 +188,12 @@ export default function ProfileScreen() {
       return;
     }
     setTopDishes((rankedDishData ?? []) as unknown as RankedDish[]);
+    // Nothing ranked yet: show their highest-rated picks instead.
+    if ((rankedDishData ?? []).length === 0) {
+      fetchAutoTopDishes(user.id, "dishes")
+        .then(setTopDishes)
+        .catch((error) => console.log("Auto top dishes error:", error));
+    }
     // Top drinks are newer; a failure here leaves the section empty.
     const { data: rankedDrinkData, error: rankedDrinkError } = await supabase
       .from("drink_rankings")
@@ -195,6 +202,11 @@ export default function ProfileScreen() {
       .order("rank", { ascending: true });
     if (rankedDrinkError) console.log("Top drinks error:", rankedDrinkError.message);
     setTopDrinks((rankedDrinkData ?? []) as unknown as RankedDish[]);
+    if (!rankedDrinkError && (rankedDrinkData ?? []).length === 0) {
+      fetchAutoTopDishes(user.id, "drinks")
+        .then(setTopDrinks)
+        .catch((error) => console.log("Auto top drinks error:", error));
+    }
     const { data: rankedRestaurantData, error: rankedRestaurantError } =
       await supabase
         .from("restaurant_rankings")
@@ -222,6 +234,11 @@ export default function ProfileScreen() {
     setTopRestaurants(
       (rankedRestaurantData ?? []) as unknown as RankedRestaurant[],
     );
+    if ((rankedRestaurantData ?? []).length === 0) {
+      fetchAutoTopRestaurants(user.id)
+        .then(setTopRestaurants)
+        .catch((error) => console.log("Auto top restaurants error:", error));
+    }
     const { count: followers, error: followerError } = await supabase
       .from("follows")
       .select("*", {
