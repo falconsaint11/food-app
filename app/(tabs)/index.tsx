@@ -1,8 +1,9 @@
 import { formatRating, useIsPremium } from "@/lib/ratings";
 import { supabase } from "@/lib/supabase";
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import {
+  type LayoutChangeEvent,
   ActivityIndicator,
   Alert,
   Image,
@@ -13,6 +14,7 @@ import {
   View,
 } from "react-native";
 import { Palette } from "@/constants/theme";
+import { ReviewVideo } from "@/components/review-video";
 import { withFlag } from "@/lib/countries";
 import { dishIcon } from "@/lib/dish-icon";
 import { withFlavors, type ReviewFlavorRow } from "@/lib/dishes";
@@ -24,6 +26,7 @@ type FeedItem = {
   rating: number;
   review_text: string | null;
   photo_path: string | null;
+  video_path?: string | null;
   created_at: string;
   date_eaten: string | null;
   // Dishes logged together share one (see reviews.visit_id).
@@ -102,6 +105,7 @@ const REVIEW_SELECT = `
   rating,
   review_text,
   photo_path,
+  video_path,
   created_at,
   date_eaten,
   visit_id,
@@ -248,11 +252,14 @@ function attachRatings(
 }
 
 // Swipe through the dishes of a visit post, with dots for where you are.
-function VisitPager({
-  pages,
-}: {
-  pages: { key: string; content: ReactNode }[];
-}) {
+type PagerPage = {
+  key: string;
+  // A function gets whether its page is the one showing (videos play only
+  // then).
+  content: ReactNode | ((showing: boolean) => ReactNode);
+};
+
+function VisitPager({ pages }: { pages: PagerPage[] }) {
   const [width, setWidth] = useState(0);
   const [page, setPage] = useState(0);
 
@@ -274,15 +281,17 @@ function VisitPager({
             )
           }
         >
-          {pages.map((page, index) => (
+          {pages.map((pageItem, index) => (
             <View
-              key={page.key}
+              key={pageItem.key}
               style={{
                 width,
                 marginRight: index < pages.length - 1 ? PAGE_GAP : 0,
               }}
             >
-              {page.content}
+              {typeof pageItem.content === "function"
+                ? pageItem.content(index === page)
+                : pageItem.content}
             </View>
           ))}
         </ScrollView>
@@ -311,9 +320,47 @@ export default function HomeScreen() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   // Reviews with a like being saved, so a double tap doesn't send two.
   const [likeSaving, setLikeSaving] = useState<string[]>([]);
+  // Only the post with a video that's mostly on screen plays it.
+  const [playingCard, setPlayingCard] = useState<string | null>(null);
+  const videoCards = useRef(new Map<string, { y: number; height: number }>());
+  const viewport = useRef({ y: 0, height: 0 });
+
+  function updatePlayingCard() {
+    const { y, height } = viewport.current;
+    let best: string | null = null;
+    let bestShown = 0;
+    for (const [key, card] of videoCards.current) {
+      const shown =
+        Math.min(card.y + card.height, y + height) - Math.max(card.y, y);
+      const fraction = shown / Math.min(card.height, height || card.height);
+      if (fraction > 0.6 && fraction > bestShown) {
+        best = key;
+        bestShown = fraction;
+      }
+    }
+    setPlayingCard((current) => (current === best ? current : best));
+  }
+
+  // Cards with a video report where they are, so scrolling can tell which
+  // one is on screen.
+  function trackVideoCard(key: string, hasVideo: boolean) {
+    if (!hasVideo) return undefined;
+    return (event: LayoutChangeEvent) => {
+      const { y, height } = event.nativeEvent.layout;
+      videoCards.current.set(key, { y, height });
+      updatePlayingCard();
+    };
+  }
   useFocusEffect(
     useCallback(() => {
       loadFeed();
+      // Coming back: play whatever is on screen again.
+      const resume = setTimeout(updatePlayingCard, 300);
+      // Videos stop while you're on another screen.
+      return () => {
+        clearTimeout(resume);
+        setPlayingCard(null);
+      };
     }, []),
   );
   async function loadFeed() {
@@ -711,6 +758,50 @@ export default function HomeScreen() {
       </TouchableOpacity>
     );
   }
+  // The video slide: you trying it, before swiping to the rating.
+  function renderVideoPage(item: FeedItem, playing: boolean) {
+    const restaurant = item.dishes?.restaurants;
+    return (
+      <View>
+        <ReviewVideo uri={getPhotoUrl(item.video_path!)} active={playing} />
+        <View style={styles.videoCaption} pointerEvents="none">
+          <Text style={styles.videoDish} numberOfLines={1}>
+            {item.dishes
+              ? withFlavors(item.dishes.name, item.review_flavors)
+              : "Unknown dish"}
+          </Text>
+          {restaurant ? (
+            <Text style={styles.videoRestaurant} numberOfLines={1}>
+              {restaurant.name}
+            </Text>
+          ) : null}
+        </View>
+        <Text style={styles.videoHint}>Swipe for the rating →</Text>
+      </View>
+    );
+  }
+
+  // A dish's slides: its video first when it has one, then the rating.
+  function dishPages(item: FeedItem, cardKey: string): PagerPage[] {
+    const ratingPage = { key: item.id, content: renderDishPage(item) };
+    if (!item.video_path) return [ratingPage];
+    return [
+      {
+        key: `${item.id}-video`,
+        content: (showing: boolean) =>
+          renderVideoPage(item, showing && playingCard === cardKey),
+      },
+      ratingPage,
+    ];
+  }
+
+  function renderPages(pages: PagerPage[]) {
+    if (pages.length === 1 && typeof pages[0].content !== "function") {
+      return pages[0].content;
+    }
+    return <VisitPager pages={pages} />;
+  }
+
   function renderDishPage(item: FeedItem) {
     const commentCount = item.review_comments?.length ?? 0;
     const expanded = expandedReviews.includes(item.id);
@@ -1023,7 +1114,18 @@ export default function HomeScreen() {
   const activeTab = tab ?? "popular";
   const feed = feeds[activeTab];
   return (
-    <ScrollView contentContainerStyle={styles.container}>
+    <ScrollView
+      contentContainerStyle={styles.container}
+      scrollEventThrottle={100}
+      onLayout={(event) => {
+        viewport.current.height = event.nativeEvent.layout.height;
+        updatePlayingCard();
+      }}
+      onScroll={(event) => {
+        viewport.current.y = event.nativeEvent.contentOffset.y;
+        updatePlayingCard();
+      }}
+    >
       <Text style={styles.title}>Wotri</Text>
       <Text style={styles.subtitle}>
         See what you and your friends are eating.
@@ -1033,7 +1135,12 @@ export default function HomeScreen() {
           <TouchableOpacity
             key={key}
             style={[styles.tabButton, activeTab === key && styles.tabButtonActive]}
-            onPress={() => setTab(key)}
+            onPress={() => {
+              // Each tab lays out its own cards.
+              videoCards.current.clear();
+              setPlayingCard(null);
+              setTab(key);
+            }}
           >
             <Text
               style={[styles.tabText, activeTab === key && styles.tabTextActive]}
@@ -1064,36 +1171,41 @@ export default function HomeScreen() {
           if (entry.kind === "visit") {
             const first = entry.items[0];
             const count = entry.items.length;
+            const cardKey = `visit-${first.id}`;
             return (
-              <View key={`visit-${first.id}`} style={styles.card}>
+              <View
+                key={cardKey}
+                style={styles.card}
+                onLayout={trackVideoCard(
+                  cardKey,
+                  entry.items.some((item) => item.video_path),
+                )}
+              >
                 {renderUserRow(
                   first.user_id,
                   first.profiles,
                   `${count === 1 ? "Ate 1 dish" : `Ate ${count} dishes`} · ${formatDate(first.date_eaten, first.created_at)}`,
                 )}
                 {entry.rating ? renderRestaurantBanner(entry.rating) : null}
-                {count === 1 ? (
-                  renderDishPage(first)
-                ) : (
-                  <VisitPager
-                    pages={entry.items.map((item) => ({
-                      key: item.id,
-                      content: renderDishPage(item),
-                    }))}
-                  />
+                {renderPages(
+                  entry.items.flatMap((item) => dishPages(item, cardKey)),
                 )}
               </View>
             );
           }
           const item = entry.item;
           return (
-            <View key={item.id} style={styles.card}>
+            <View
+              key={item.id}
+              style={styles.card}
+              onLayout={trackVideoCard(item.id, Boolean(item.video_path))}
+            >
               {renderUserRow(
                 item.user_id,
                 item.profiles,
                 `Eaten ${formatDate(item.date_eaten, item.created_at)}`,
               )}
-              {renderDishPage(item)}
+              {renderPages(dishPages(item, item.id))}
             </View>
           );
         })
@@ -1264,6 +1376,31 @@ const styles = StyleSheet.create({
     color: Palette.textBody,
     marginTop: 3,
     fontWeight: "600",
+  },
+  videoCaption: {
+    position: "absolute",
+    left: 12,
+    right: 52,
+    bottom: 12,
+  },
+  videoDish: {
+    fontSize: 17,
+    fontWeight: "700",
+    color: "#fff",
+    textShadowColor: "rgba(0,0,0,0.7)",
+    textShadowRadius: 6,
+  },
+  videoRestaurant: {
+    fontSize: 14,
+    color: "#fff",
+    textShadowColor: "rgba(0,0,0,0.7)",
+    textShadowRadius: 6,
+  },
+  videoHint: {
+    marginTop: 8,
+    fontSize: 13,
+    color: Palette.textMuted,
+    textAlign: "right",
   },
   restaurantBanner: {
     flexDirection: "row",

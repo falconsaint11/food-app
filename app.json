@@ -23,9 +23,6 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.wotri.app",
-      "blockedPermissions": [
-        "android.permission.RECORD_AUDIO"
-      ],
       "permissions": [
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION"
@@ -57,8 +54,8 @@
         "expo-image-picker",
         {
           "photosPermission": "Wotri uses your photos so you can add pictures of your food and restaurant menus.",
-          "cameraPermission": "Wotri uses the camera so you can photograph your food and restaurant menus.",
-          "microphonePermission": false
+          "cameraPermission": "Wotri uses the camera so you can photograph and film your food and restaurant menus.",
+          "microphonePermission": "Wotri uses the microphone so your food videos have sound."
         }
       ],
       [
@@ -67,7 +64,8 @@
           "locationWhenInUsePermission": "Wotri uses your location to show the best spots near you and to find the restaurant you’re at."
         }
       ],
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      "expo-video"
     ],
     "experiments": {
       "typedRoutes": true,

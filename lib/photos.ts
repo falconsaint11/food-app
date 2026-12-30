@@ -32,3 +32,26 @@ export async function uploadPhoto(uri: string, userId: string) {
 
   return filePath;
 }
+
+// Uploads a review video to the same folder as photos and returns its path.
+export async function uploadVideo(uri: string, userId: string) {
+  const extension = uri.split('.').pop()?.toLowerCase() === 'mp4' ? 'mp4' : 'mov';
+  const contentType = extension === 'mp4' ? 'video/mp4' : 'video/quicktime';
+
+  const filePath = `${userId}/${Date.now()}-${Math.random()
+    .toString(36)
+    .slice(2)}.${extension}`;
+
+  const response = await fetch(uri);
+  const arrayBuffer = await response.arrayBuffer();
+
+  const { error } = await supabase.storage
+    .from('review-photos')
+    .upload(filePath, arrayBuffer, { contentType, upsert: false });
+
+  if (error) {
+    throw new Error("The video couldn't be uploaded. Try again.");
+  }
+
+  return filePath;
+}

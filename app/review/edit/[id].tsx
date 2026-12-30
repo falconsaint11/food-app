@@ -20,6 +20,9 @@ import { getBrandLocationIds } from '@/lib/brands';
 import { fetchMutualFollowers, type TaggableFriend } from '@/lib/friends';
 import { fetchTags, type Tag } from '@/lib/tags';
 import { supabase } from '@/lib/supabase';
+import { ReviewVideo } from '@/components/review-video';
+import { pickVideo } from '@/lib/pick-photo';
+import { uploadVideo } from '@/lib/photos';
 import { Palette } from '@/constants/theme';
 
 // One choice for "Flavor or type": the dish itself (label null) or one of
@@ -75,6 +78,11 @@ export default function EditReviewScreen() {
 
   const [removeExistingPhoto, setRemoveExistingPhoto] =
     useState(false);
+
+  // The video works like the photo: replaced or removed when you save.
+  const [existingVideoPath, setExistingVideoPath] = useState<string | null>(null);
+  const [newVideoUri, setNewVideoUri] = useState<string | null>(null);
+  const [removeExistingVideo, setRemoveExistingVideo] = useState(false);
 
   // Who you went with. It's the same for every dish of the visit, so saving
   // updates them all.
@@ -135,6 +143,7 @@ export default function EditReviewScreen() {
         review_text,
         date_eaten,
         photo_path,
+        video_path,
         dish_id,
         visit_id,
         review_tags (
@@ -231,6 +240,9 @@ export default function EditReviewScreen() {
     setExistingPhotoPath(data.photo_path ?? null);
     setNewPhotoUri(null);
     setRemoveExistingPhoto(false);
+    setExistingVideoPath(data.video_path ?? null);
+    setNewVideoUri(null);
+    setRemoveExistingVideo(false);
 
     const dish = data.dishes as unknown as ReviewDish | null;
 
@@ -488,6 +500,14 @@ export default function EditReviewScreen() {
     if (addError) throw new Error(addError.message);
   }
 
+  async function chooseVideo() {
+    const uri = await pickVideo();
+    if (uri) {
+      setNewVideoUri(uri);
+      setRemoveExistingVideo(false);
+    }
+  }
+
   function toggleFriend(friendId: string) {
     setWentWith((current) =>
       current.includes(friendId)
@@ -669,6 +689,7 @@ export default function EditReviewScreen() {
     let uploadedPhotoPath:
       | string
       | null = null;
+    let uploadedVideoPath: string | null = null;
 
     try {
       let finalPhotoPath =
@@ -689,6 +710,17 @@ export default function EditReviewScreen() {
         finalPhotoPath = null;
       }
 
+      if (newVideoUri) {
+        uploadedVideoPath = await uploadVideo(newVideoUri, user.id);
+      }
+      // Only sent when the video changed, so saving works on databases
+      // without the column too.
+      const videoChange = uploadedVideoPath
+        ? { video_path: uploadedVideoPath }
+        : removeExistingVideo
+          ? { video_path: null }
+          : {};
+
       const trimmedReview =
         reviewText.trim();
 
@@ -708,6 +740,7 @@ export default function EditReviewScreen() {
               dateEaten,
             photo_path:
               finalPhotoPath,
+            ...videoChange,
             ...(flavorDishes
               ? { dish_id: flavorDishes.dishId }
               : {}),
@@ -719,14 +752,11 @@ export default function EditReviewScreen() {
           );
 
       if (error) {
-        if (
-          uploadedPhotoPath
-        ) {
-          await supabase.storage
-            .from('review-photos')
-            .remove([
-              uploadedPhotoPath,
-            ]);
+        const uploaded = [uploadedPhotoPath, uploadedVideoPath].filter(
+          (path): path is string => Boolean(path)
+        );
+        if (uploaded.length > 0) {
+          await supabase.storage.from('review-photos').remove(uploaded);
         }
 
         throw new Error(
@@ -780,6 +810,16 @@ export default function EditReviewScreen() {
           ]);
       }
 
+      // The old video goes once it's been replaced or removed.
+      if (
+        existingVideoPath &&
+        (uploadedVideoPath || removeExistingVideo)
+      ) {
+        await supabase.storage
+          .from('review-photos')
+          .remove([existingVideoPath]);
+      }
+
       router.back();
     } catch (error) {
       const message =
@@ -795,6 +835,13 @@ export default function EditReviewScreen() {
       setSaving(false);
     }
   }
+
+  // A new video plays from the phone; a saved one from storage.
+  const shownVideo = newVideoUri
+    ? newVideoUri
+    : existingVideoPath && !removeExistingVideo
+      ? getPhotoUrl(existingVideoPath)
+      : null;
 
   // The header follows the flavor picked below.
   const pickedLabels = [
@@ -1126,6 +1173,39 @@ export default function EditReviewScreen() {
         </View>
 
         <View style={styles.section}>
+          <Text style={styles.label}>Video</Text>
+          {shownVideo ? (
+            <View>
+              <ReviewVideo uri={shownVideo} active />
+              <View style={styles.videoActions}>
+                <TouchableOpacity onPress={chooseVideo} disabled={saving}>
+                  <Text style={styles.changePhotoText}>Change Video</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => {
+                    setNewVideoUri(null);
+                    if (existingVideoPath) setRemoveExistingVideo(true);
+                  }}
+                  disabled={saving}
+                >
+                  <Text style={styles.removePhotoText}>Remove</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={styles.addVideoButton}
+              onPress={chooseVideo}
+              disabled={saving}
+            >
+              <Text style={styles.addVideoText}>
+                🎥 Add a video of you trying it
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        <View style={styles.section}>
           <Text style={styles.label}>Went with</Text>
           {friends.length === 0 ? (
             <Text style={styles.flavorHint}>
@@ -1235,7 +1315,7 @@ export default function EditReviewScreen() {
             }
           >
             {saving
-              ? newPhotoUri
+              ? newPhotoUri || newVideoUri
                 ? 'Uploading & Saving...'
                 : 'Saving...'
               : 'Save Changes'}
@@ -1263,6 +1343,24 @@ export default function EditReviewScreen() {
 }
 
 const styles = StyleSheet.create({
+  videoActions: {
+    flexDirection: 'row',
+    gap: 20,
+    marginTop: 10,
+  },
+  addVideoButton: {
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: Palette.borderStrong,
+    borderRadius: 10,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  addVideoText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Palette.textSecondary,
+  },
   datePicker: {
     alignItems: 'flex-start',
     marginTop: 4,

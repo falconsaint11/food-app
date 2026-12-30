@@ -66,6 +66,7 @@ export async function loadLogDraft(userId: string): Promise<LogDraft | null> {
       dishes: draft.dishes.map((dish) => ({
         ...dish,
         photoUri: keepIfExists(dish.photoUri),
+        videoUri: keepIfExists(dish.videoUri ?? null),
       })),
     };
   } catch (error) {

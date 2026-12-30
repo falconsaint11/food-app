@@ -33,7 +33,7 @@ import { pickPhoto } from "@/lib/pick-photo";
 import { StarRatingInput } from "@/components/star-rating-input";
 import { useIsCurator } from "@/lib/admin";
 import { getBrandLocationIds } from "@/lib/brands";
-import { uploadPhoto } from "@/lib/photos";
+import { uploadPhoto, uploadVideo } from "@/lib/photos";
 import { supabase } from "@/lib/supabase";
 import { functionErrorMessage } from "@/lib/function-error";
 import { fetchTags, Tag } from "@/lib/tags";
@@ -1172,6 +1172,10 @@ export default function LogScreen() {
       ? await uploadPhoto(dish.photoUri, userId)
       : null;
 
+    const videoPath = dish.videoUri
+      ? await uploadVideo(dish.videoUri, userId)
+      : null;
+
     const { data: createdReview, error: reviewError } = await supabase
       .from("reviews")
       .insert({
@@ -1180,14 +1184,20 @@ export default function LogScreen() {
         rating: dish.rating,
         review_text: dish.notes.trim() || null,
         photo_path: photoPath,
+        // Only sent with a video, so saving works on databases without the
+        // column too.
+        ...(videoPath ? { video_path: videoPath } : {}),
         date_eaten: toDateKey(dateEaten),
       })
       .select("id")
       .single();
 
     if (reviewError || !createdReview) {
-      if (photoPath) {
-        await supabase.storage.from("review-photos").remove([photoPath]);
+      const uploaded = [photoPath, videoPath].filter(
+        (path): path is string => Boolean(path),
+      );
+      if (uploaded.length > 0) {
+        await supabase.storage.from("review-photos").remove(uploaded);
       }
 
       throw new Error(reviewError?.message || "Could not save the review.");
@@ -1268,7 +1278,8 @@ export default function LogScreen() {
 
     const unnamedDish = dishes.find(
       (dish) =>
-        !dish.name.trim() && (dish.rating > 0 || dish.notes || dish.photoUri),
+        !dish.name.trim() &&
+        (dish.rating > 0 || dish.notes || dish.photoUri || dish.videoUri),
     );
 
     if (unnamedDish) {

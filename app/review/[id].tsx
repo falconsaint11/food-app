@@ -32,6 +32,7 @@ import { formatRating, useIsPremium } from "@/lib/ratings";
 import { withFlag } from "@/lib/countries";
 import { dishLabel, flavorList, type ReviewFlavorRow } from "@/lib/dishes";
 import { supabase } from "@/lib/supabase";
+import { ReviewVideo } from "@/components/review-video";
 import { Palette } from "@/constants/theme";
 
 type Review = {
@@ -44,6 +45,7 @@ type Review = {
   review_text: string | null;
 
   photo_path: string | null;
+  video_path?: string | null;
 
   date_eaten: string;
 
@@ -153,6 +155,8 @@ export default function ReviewDetailScreen() {
           review_text,
 
           photo_path,
+
+          video_path,
 
           date_eaten,
 
@@ -311,12 +315,16 @@ export default function ReviewDetailScreen() {
 
     setDeletingReview(true);
 
-    if (review?.photo_path) {
+    const reviewFiles = [review?.photo_path, review?.video_path].filter(
+      (path): path is string => Boolean(path),
+    );
+
+    if (reviewFiles.length > 0) {
       const { error: photoDeleteError } = await supabase.storage
 
         .from("review-photos")
 
-        .remove([review.photo_path]);
+        .remove(reviewFiles);
 
       if (photoDeleteError) {
         console.log(
@@ -601,6 +609,14 @@ export default function ReviewDetailScreen() {
             </Text>
           </View>
 
+          {review.video_path ? (
+            <ReviewVideo
+              uri={getPhotoUrl(review.video_path)}
+              active
+              style={styles.reviewVideo}
+            />
+          ) : null}
+
           {photoUrl ? (
             <Image
               source={{
@@ -787,6 +803,10 @@ const styles = StyleSheet.create({
     fontSize: 22,
 
     fontWeight: "700",
+  },
+
+  reviewVideo: {
+    marginTop: 16,
   },
 
   reviewPhoto: {

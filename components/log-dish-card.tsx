@@ -11,7 +11,8 @@ import {
 
 import { StarRatingInput } from "@/components/star-rating-input";
 import { Palette } from "@/constants/theme";
-import { pickPhoto as askForPhoto } from "@/lib/pick-photo";
+import { pickPhoto as askForPhoto, pickVideo } from "@/lib/pick-photo";
+import { ReviewVideo } from "@/components/review-video";
 import { guessDishTags, Tag } from "@/lib/tags";
 
 export type DishResult = {
@@ -85,6 +86,9 @@ export type DishEntry = {
 
   photoUri: string | null;
 
+  // A short video of trying it, shown before the rating in the feed.
+  videoUri: string | null;
+
   tags: string[];
 
   // Once the user taps a tag, stop replacing their choice with name guesses.
@@ -106,6 +110,7 @@ export function createDishEntry(
     rating: 0,
     notes: "",
     photoUri: null,
+    videoUri: null,
     tags: [],
     tagsTouched: false,
   };
@@ -357,6 +362,11 @@ export function LogDishCard({
     if (uri) onChange({ photoUri: uri });
   }
 
+  async function addVideo() {
+    const uri = await pickVideo();
+    if (uri) onChange({ videoUri: uri });
+  }
+
   const picks = flavorPicks(entry);
 
   const course = COURSES.find((option) => option.key === entry.course) ?? COURSES[2];
@@ -593,6 +603,32 @@ export function LogDishCard({
                 </TouchableOpacity>
               ))}
             </View>
+          )}
+
+          {entry.videoUri ? (
+            <View>
+              <ReviewVideo uri={entry.videoUri} active />
+
+              <View style={styles.photoActions}>
+                <TouchableOpacity onPress={addVideo}>
+                  <Text style={styles.photoActionText}>Change video</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity onPress={() => onChange({ videoUri: null })}>
+                  <Text style={styles.removePhotoText}>Remove</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={styles.addVideoButton}
+              onPress={addVideo}
+              disabled={disabled}
+            >
+              <Text style={styles.addVideoText}>
+                🎥 Add a video of you trying it
+              </Text>
+            </TouchableOpacity>
           )}
 
           <TextInput
@@ -909,6 +945,21 @@ const styles = StyleSheet.create({
     paddingVertical: 28,
 
     alignItems: "center",
+  },
+
+  addVideoButton: {
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: Palette.borderStrong,
+    borderRadius: 10,
+    paddingVertical: 14,
+    alignItems: "center",
+  },
+
+  addVideoText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: Palette.textSecondary,
   },
 
   addPhotoIcon: {
